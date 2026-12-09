@@ -1,6 +1,6 @@
 {
   "name": "pi-browser-harness",
-  "version": "0.19.2",
+  "version": "0.19.2-brave-groups.1",
   "description": "Browser control extension for pi — navigate, click, type, screenshot, and extract data from real Chrome via CDP",
   "keywords": [
     "pi-package",
@@ -29,6 +29,7 @@
     "src/",
     "skills/",
     "assets/",
+    "brave-groups/",
     "tsconfig.json",
     "LICENSE",
     "README.md",
@@ -60,7 +61,7 @@
   },
   "scripts": {
     "typecheck": "tsc -b tsconfig.page.json && tsc --noEmit && tsc -p tsconfig.test.json",
-    "test": "node --conditions=import --import tsx --test \"test/{profile,domains,cdp,daemon,util,types,recipes}/**/*-test.ts\"",
+    "test": "node --conditions=import --import tsx --test \"test/{profile,domains,cdp,daemon,util,types,recipes}/**/*-test.ts\" test/cdp/tab-groups-worker-test.mjs",
     "boundaries": "tsx scripts/check-boundaries.ts",
     "gen:skill": "node --conditions=import --import tsx scripts/gen-skill.ts",
     "check": "npm run typecheck && npm run boundaries && npm run lint && npm test",

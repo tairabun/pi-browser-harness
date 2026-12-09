@@ -5,7 +5,8 @@ import { registerSetupCommand } from "./setup";
 import { registerProfileCommand } from "./profile/command";
 import { registerBackgroundCommand } from "./background";
 import { type ProfilePin, readBackgroundMode, readPin } from "./profile/store";
-import { type BrowserState, createStatePersister, restoreState } from "./state";
+import { type BrowserState, createStatePersister, defaultState, restoreState } from "./state";
+import { tabGroupsEnabled } from "./cdp/tab-groups";
 import { ALL_TOOLS, type RegistryError, createToolRegistry } from "./registry";
 import { cleanupTempDirs } from "./util/truncate";
 import { restoreDownloadBehavior } from "./domains/files";
@@ -66,6 +67,8 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
   const createClient = deps.createClient ?? createBrowserClient;
   const loadPin = deps.readPin ?? readPin;
   const loadBackgroundMode = deps.readBackgroundMode ?? readBackgroundMode;
+  const sharedWindow = tabGroupsEnabled();
+  let groupSession = "";
 
   // Flags are only readable once pi has parsed them, which is after registration and before the
   // first session event; reading at load time always yielded undefined (#browser-namespace).
@@ -77,6 +80,12 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
 
   let state: BrowserState | undefined;
   const persister = createStatePersister(pi);
+  const restoreLayoutState = (ctx: Parameters<typeof restoreState>[0]): BrowserState => {
+    const restored = restoreState(ctx, resolveNamespace());
+    const expected = sharedWindow ? ctx.sessionManager.getSessionId() : undefined;
+    if (restored.groupSession === expected) return restored;
+    return { ...defaultState(restored.namespace), ...(expected !== undefined ? { groupSession: expected } : {}) };
+  };
   let client: BrowserClient | null = null;
 
   pi.registerFlag("browser-namespace", {
@@ -102,7 +111,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
       const pin = client.profilePin();
       const lines = [
         `Browser: ${s.alive ? "🟢 Connected" : "🔴 Disconnected"}`,
-        `Profile: ${pin ? pin.label : "not selected (uses whichever window is focused) — run /browser-profile"}`,
+        `Profile: ${sharedWindow ? "the Brave window selected with Pi Browser Groups" : pin ? pin.label : "not selected (uses whichever window is focused) — run /browser-profile"}`,
         `Session: ${s.sessionId ?? "none"}`,
       ];
       lines.push(`Background mode: ${neverActivate() ? "on (the browser stays in the background unless a tool needs it on screen)" : "off"} — change with /browser-background`);
@@ -145,12 +154,13 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
   });
 
   pi.on("session_start", async (_event, ctx) => {
-    const restored = restoreState(ctx, resolveNamespace());
+    const restored = restoreLayoutState(ctx);
+    groupSession = ctx.sessionManager.getSessionId();
     state = restored;
     persister.markPersisted(restored);
     setDebugClicks(asBoolean(pi.getFlag("browser-debug-clicks")) ?? false);
     // Re-read every session start, like the pin: another pi session may have changed it.
-    setNeverActivate(await loadBackgroundMode());
+    setNeverActivate(sharedWindow || await loadBackgroundMode());
 
     // Re-read the on-disk profile pin every session start: another pi session may have changed it since this client was created.
     const profilePin = await loadPin();
@@ -167,6 +177,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
         namespace: restored.namespace,
         transport,
         profilePin,
+        ...(sharedWindow ? { tabGroup: () => groupSession } : {}),
         ...(Object.keys(initialOwnership).length > 0 ? { initialOwnership } : {}),
         onOwnershipChange: (snap) => {
           state = {
@@ -195,7 +206,14 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
 
     harnessRegistry.register(pi, client);
     registerSetupCommand(pi, client);
-    registerProfileCommand(pi, client);
+    if (!sharedWindow) registerProfileCommand(pi, client);
+    else pi.registerCommand("browser-profile", {
+      description: "Show how to select the Brave window for tab groups",
+      handler: (_args, context) => {
+        context.ui.notify("Shared window mode uses the Brave window you choose with the Pi Browser Groups toolbar icon.", "info");
+        return Promise.resolve();
+      },
+    });
     registerRecipeCommand(pi, client);
   });
 
@@ -224,7 +242,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
 
   // The branch already holds the restored snapshot: re-appending it only grows the session file.
   pi.on("session_tree", (_event, ctx) => {
-    const restored = restoreState(ctx, resolveNamespace());
+    const restored = restoreLayoutState(ctx);
     state = restored;
     persister.markPersisted(restored);
   });

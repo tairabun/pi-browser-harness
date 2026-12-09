@@ -3,6 +3,7 @@ import { asArrayOf, asNumber, asString, isRecord } from "./util/guards";
 
 export type BrowserState = {
   readonly namespace: string;
+  readonly groupSession?: string;
   readonly ownedTargetIds?: ReadonlyArray<string>;
   readonly harnessWindowTargetId?: string;
   readonly harnessWindowId?: number;
@@ -19,6 +20,7 @@ export const defaultState = (namespace = "default"): BrowserState => ({
 const stateKey = (state: BrowserState): string =>
   JSON.stringify({
     namespace: state.namespace,
+    groupSession: state.groupSession ?? null,
     ownedTargetIds: [...(state.ownedTargetIds ?? [])].sort(),
     harnessWindowTargetId: state.harnessWindowTargetId ?? null,
     harnessWindowId: state.harnessWindowId ?? null,
@@ -51,11 +53,13 @@ export const createStatePersister = (pi: Pick<ExtensionAPI, "appendEntry">): Sta
 const asPersistedState = (v: unknown): Partial<BrowserState> | undefined => {
   if (!isRecord(v)) return undefined;
   const namespace = asString(v["namespace"]);
+  const groupSession = asString(v["groupSession"]);
   const ownedTargetIds = asArrayOf(v["ownedTargetIds"], asString);
   const harnessWindowTargetId = asString(v["harnessWindowTargetId"]);
   const harnessWindowId = asNumber(v["harnessWindowId"]);
   return {
     ...(namespace !== undefined ? { namespace } : {}),
+    ...(groupSession !== undefined ? { groupSession } : {}),
     ...(ownedTargetIds !== undefined ? { ownedTargetIds } : {}),
     ...(harnessWindowTargetId !== undefined ? { harnessWindowTargetId } : {}),
     ...(harnessWindowId !== undefined ? { harnessWindowId } : {}),

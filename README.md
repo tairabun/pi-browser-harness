@@ -319,10 +319,32 @@ shared async mutex and FIFO-queue automatically, so emitting several in one turn
 browser_snapshot() + browser_network_requests({ sinceMs: 5000 }) + browser_http_get({ url: "..." })
 ```
 
-**Tab ownership.** On first attach the harness opens a dedicated Chrome window and only operates
-inside it. `browser_list_tabs` defaults to `scope:"owned"` (pass `scope:"all"` for a read-only view
-of your other tabs); `browser_switch_tab` and `browser_close_tab` refuse anything this session
-didn't open. Owned tabs are closed at session shutdown, so nothing stale accumulates in your browser.
+**Tab ownership.** By default the harness opens a dedicated Chrome window on first attach.
+`browser_list_tabs` defaults to `scope:"owned"` (pass `scope:"all"` for a read-only view of other tabs);
+`browser_switch_tab` and `browser_close_tab` refuse anything this session didn't open. Owned tabs
+are closed at clean session shutdown.
+
+### Shared Brave window
+
+On macOS, the optional **Pi Browser Groups** companion replaces dedicated windows with one
+`Pi — <session ID>` tab group per Pi session in an existing Brave window. Tabs are created inactive;
+new tabs join the same session group. Pi never adopts other tabs in that window. Normal CDP reads and
+navigation can run in parallel, but Brave still has only one visible tab per window, so screenshots
+and trusted pointer input can select a tab. Groups do not isolate profile data or browser-wide settings.
+
+1. From a persistent checkout of this package, run `node brave-groups/setup.mjs install`.
+2. In your chosen Brave profile, open `brave://extensions`, turn on **Developer mode**, and **Load unpacked**
+   from this checkout's `brave-groups` directory. Click **Pi Browser Groups** in the window you want.
+   Choose only one Brave profile; shared mode uses the toolbar choice, not `/browser-profile`.
+3. Run `node brave-groups/setup.mjs enable`, restart Pi, and run `/browser-setup`. Leave remote debugging
+   enabled in the same local Brave instance. If the bridge is unavailable, Pi fails instead of opening
+   another window or using an existing personal tab.
+
+The setup lives across restarts. After restarting Brave, the extension can reuse a sole normal window
+in the paired profile. If there are several, click the toolbar icon in the desired window again.
+Clean Pi shutdown closes that session's tabs (an empty group disappears); other sessions are unaffected.
+To return to dedicated windows, run `node brave-groups/setup.mjs disable` and restart Pi. `uninstall`
+also removes the native host registration; remove the unpacked extension in Brave separately.
 
 ---
 

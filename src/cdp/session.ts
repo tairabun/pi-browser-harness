@@ -90,6 +90,7 @@ export const createCdpSession = (
   transport: CdpTransport,
   ownership?: OwnershipRegistry,
   createSeedTarget?: SeedTargetProvider,
+  options: { readonly adoptWindowTabs?: boolean } = {},
 ): CdpSession => {
   let sessionId: string | null = null;
   let targetId: string | null = null;
@@ -411,7 +412,10 @@ export const createCdpSession = (
       const pages = await discoverPages();
       if (!pages.success) return pages;
       const live: ReadonlySet<string> = new Set(pages.data.map((p) => p.targetId));
-      if (ownership) await adoptHarnessWindowTabs(ownership, pages.data, live);
+      if (ownership) {
+        if (options.adoptWindowTabs === false) reconcileOwnership(ownership, live);
+        else await adoptHarnessWindowTabs(ownership, pages.data, live);
+      }
       pruneDeadTabs(live);
       const picked = await pickOrCreateTarget(live);
       if (!picked.success) return picked;

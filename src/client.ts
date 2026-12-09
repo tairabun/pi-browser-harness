@@ -16,6 +16,7 @@ import { seedProfileWindow } from "./profile/bind";
 import type { ProfilePin } from "./profile/store";
 import type { DaemonStatus, DialogInfo, PageInfo, PageInfoResult, TabInfo } from "./cdp/types";
 import { pageExpression } from "./util/js-source";
+import { createGroupTabProvider, type GroupTabProvider } from "./cdp/tab-groups";
 
 // REPL mode lets a later call declare the same const or let again, as the console does.
 export const evaluateParams = (
@@ -41,6 +42,8 @@ export type BrowserClientOptions = {
     readonly harnessWindowId?: number;
   };
   readonly profilePin?: ProfilePin | null;
+  readonly tabGroup?: () => string;
+  readonly groupTabProvider?: GroupTabProvider;
   // How long one close may take to show in Chrome's target list before it is sent again; tests shorten it.
   readonly closeConfirmMs?: number;
   // How start() finds the browser and decides whether it is on this machine. Each defaults to the real one.
@@ -81,6 +84,7 @@ export type BrowserClient = {
   profileContextId(): string | undefined;
   setProfileContextId(contextId: string | undefined): void;
   seedPinnedProfileWindow(): Promise<Result<string, CdpError>>;
+  openGroupedTab?(): Promise<Result<string, CdpError>>;
   mutationMutex(): Mutex;
 };
 
@@ -144,7 +148,9 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
   const session = createCdpSession(transport, ownership, async () => {
     const window = await ensureHarnessWindow(api);
     return window.success ? ok(window.data.targetId) : window;
-  });
+  }, { adoptWindowTabs: opts.tabGroup === undefined });
+  const groupTabProvider = opts.groupTabProvider ?? createGroupTabProvider();
+  const tabGroup = opts.tabGroup;
   const mutationMutex = createMutex();
   let lastHealth = 0;
   let healthCheck: Promise<Result<void, CdpError>> | null = null;
@@ -155,7 +161,7 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
   let profileContextId: string | undefined;
   // A pin names a profile on this machine's disk and is applied by launching this machine's browser, so it is suspended (kept, not cleared) while the connected browser is somewhere else.
   let pinSuspended = false;
-  const activePin = (): ProfilePin | null => (pinSuspended ? null : profilePin);
+  const activePin = (): ProfilePin | null => (pinSuspended || opts.tabGroup ? null : profilePin);
   const discover = opts.discoverEndpoint ?? discoverEndpoint;
   const localBrowserRunning = opts.isBrowserRunning ?? isBrowserRunning;
 
@@ -332,6 +338,7 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
   };
 
   const switchTab = async (targetId: string): Promise<Result<void, CdpError>> => {
+    if (tabGroup && !ownership.has(targetId)) return err(cdpError("invalid_response", "This tab is not owned by this Pi session."));
     const r = await session.switchTo(targetId);
     if (!r.success) return r;
     await session.call("Runtime.evaluate", {
@@ -379,6 +386,7 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
   // still loading stays open. So the close is checked against Chrome's own target list and sent once more if the
   // tab is still there; the tab leaves the owned list only once it is gone, so a tab left open is not lost track of.
   const closeTab = async (targetId: string): Promise<Result<void, CdpError>> => {
+    if (tabGroup && !ownership.has(targetId)) return err(cdpError("invalid_response", "This tab is not owned by this Pi session."));
     for (let attempt = 1; attempt <= CLOSE_ATTEMPTS; attempt++) {
       const r = await session.callBrowser("Target.closeTarget", { targetId });
       if (!r.success) return r;
@@ -452,6 +460,7 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
       }
       return seedProfileWindow(api, pin);
     },
+    ...(tabGroup ? { openGroupedTab: () => groupTabProvider(session, tabGroup()) } : {}),
     mutationMutex: () => mutationMutex,
   };
   return api;

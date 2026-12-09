@@ -125,6 +125,7 @@ export async function performSetup(
   let location = await (deps.locateBrowser ?? locateBrowser)();
   let openedNote: string | undefined;
   if (location.kind === "none") {
+    if (client.openGroupedTab) return err("Open your chosen Brave window and click the Pi Browser Groups toolbar icon before running /browser-setup.");
     const opened = await openClosedBrowser(client, ctx, deps);
     if (!opened.success) return opened;
     location = opened.data.location;
@@ -137,7 +138,8 @@ export async function performSetup(
   }
 
   // Profiles live on the browser's own disk, so there is nothing to list or pin for a remote one.
-  const profileNote = location.kind === "remote"
+  if (client.openGroupedTab && location.kind === "remote") return err("Shared tab groups require a local Brave browser.");
+  const profileNote = client.openGroupedTab ? undefined : location.kind === "remote"
     ? "Remote browser: profile selection is unavailable, using whichever window is focused."
     : await promptForProfileIfUnset(client, ctx);
 
@@ -166,6 +168,7 @@ export async function performSetup(
     return err(`Connection failed: ${msg}`);
   }
 
+  if (client.openGroupedTab) return ok("Browser connected ✓\nUsing this Pi session’s tab group in the selected Brave window.");
   const tabResult = await client.newTab("https://github.com");
   if (!tabResult.success) {
     return err(`Browser connected but test navigation failed: ${tabResult.error.message}`);

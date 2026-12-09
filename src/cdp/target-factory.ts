@@ -134,9 +134,12 @@ const ensureHarnessWindowUncoordinated = async (
     }
   }
 
-  const seeded = client.profilePin()
-    ? await client.seedPinnedProfileWindow()
-    : await createDedicatedWindow(client);
+  const seeded = client.openGroupedTab
+    ? await openTabInGroup(client)
+    : client.profilePin()
+      ? await client.seedPinnedProfileWindow()
+      : await createDedicatedWindow(client);
+  if (seeded.success && client.openGroupedTab) ownership.setHarnessWindow(seeded.data);
   if (!seeded.success) return seeded;
   return ok({ targetId: seeded.data, freshlyCreated: true });
 };
@@ -181,10 +184,19 @@ const backgroundTabInPinnedProfile = async (
   return undefined;
 };
 
+const openTabInGroup = async (client: BrowserClient): Promise<Result<string, CdpError>> => {
+  const opened = await client.openGroupedTab?.();
+  if (!opened) return err(cdpError("discovery_failed", "Shared tab groups are not configured."));
+  if (!opened.success) return opened;
+  client.ownership().add(opened.data);
+  return opened;
+};
+
 export const openHarnessTab = async (
   client: BrowserClient,
   openerTargetId: string,
 ): Promise<Result<string, CdpError>> => {
+  if (client.openGroupedTab) return openTabInGroup(client);
   const pinnedCtx = client.profileContextId();
   const spawned = pinnedCtx !== undefined
     ? (await backgroundTabInPinnedProfile(client, openerTargetId, pinnedCtx)) ?? (await spawnTabViaOpener(client, openerTargetId))
