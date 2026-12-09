@@ -332,9 +332,11 @@ new tabs join the same session group. Pi never adopts other tabs in that window.
 navigation can run in parallel, but Brave still has only one visible tab per window, so screenshots
 and trusted pointer input can select a tab. Groups do not isolate profile data or browser-wide settings.
 
-1. From a persistent checkout of this package, run `node brave-groups/setup.mjs install`.
+1. From a persistent checkout with dependencies installed, run `node brave-groups/setup.mjs install`.
+   It starts a per-user macOS LaunchAgent listening on `127.0.0.1`. Its authenticated WebSocket
+   accepts only the companion's origin and the locally generated token. No admin privileges are needed.
 2. In your chosen Brave profile, open `brave://extensions`, turn on **Developer mode**, and **Load unpacked**
-   from this checkout's `brave-groups` directory. Click **Pi Browser Groups** in the window you want.
+   from this checkout's `brave-groups` directory (or reload it if already installed). Click **Pi Browser Groups** in the window you want.
    Choose only one Brave profile; shared mode uses the toolbar choice, not `/browser-profile`.
 3. Run `node brave-groups/setup.mjs enable`, restart Pi, and run `/browser-setup`. Leave remote debugging
    enabled in the same local Brave instance. If the bridge is unavailable, Pi fails instead of opening
@@ -344,7 +346,7 @@ The setup lives across restarts. After restarting Brave, the extension can reuse
 in the paired profile. If there are several, click the toolbar icon in the desired window again.
 Clean Pi shutdown closes that session's tabs (an empty group disappears); other sessions are unaffected.
 To return to dedicated windows, run `node brave-groups/setup.mjs disable` and restart Pi. `uninstall`
-also removes the native host registration; remove the unpacked extension in Brave separately.
+also unloads the local bridge and removes its token; remove the unpacked extension in Brave separately.
 
 ---
 

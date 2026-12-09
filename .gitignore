@@ -3,6 +3,7 @@ dist/
 benchmark/
 *.tsbuildinfo
 .DS_Store
+/brave-groups/bridge-config.json
 *.log
 docs/
 .rpiv/

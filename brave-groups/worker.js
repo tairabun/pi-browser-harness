@@ -1,5 +1,5 @@
 /* global chrome */
-const host = "org.pi.browser_groups";
+const retry = "reconnect-bridge";
 const provisional = new Map();
 let port;
 let queue = Promise.resolve();
@@ -49,42 +49,66 @@ async function handle({ op, group, token }) {
   }
 }
 
-function connect() {
-  if (port) return;
-  const current = chrome.runtime.connectNative(host);
-  port = current;
-  current.onMessage.addListener((request) => {
-    // Serialize only the group mutations, not the CDP work happening in Pi sessions.
-    queue = queue.then(async () => {
-      try {
-        await handle(request);
-        current.postMessage({ id: request.id, ok: true });
-      } catch (error) {
-        try { current.postMessage({ id: request.id, error: String(error.message ?? error) }); } catch { /* port disconnected */ }
+let connecting = false;
+async function connect() {
+  if (port || connecting) return;
+  connecting = true;
+  try {
+    const config = await (await fetch(chrome.runtime.getURL("bridge-config.json"))).json();
+    const current = new WebSocket(`ws://127.0.0.1:${config.port}/pi-browser-groups`, ["pi-browser-groups", `token-${config.token}`]);
+    port = current;
+    let keepalive;
+    current.addEventListener("open", () => {
+      void chrome.action.setBadgeText({ text: "Pi" });
+      void chrome.alarms.clear(retry);
+      keepalive = setInterval(() => { if (current.readyState === WebSocket.OPEN) current.send("ping"); }, 15_000);
+    });
+    current.addEventListener("message", ({ data }) => {
+      if (data === "pong") return;
+      const request = JSON.parse(data);
+      // Serialize only group mutations, not CDP work in the Pi sessions.
+      queue = queue.then(async () => {
+        let reply;
+        try {
+          await handle(request);
+          reply = { id: request.id, ok: true };
+        } catch (error) {
+          reply = { id: request.id, error: String(error.message ?? error) };
+        }
+        if (current.readyState === WebSocket.OPEN) current.send(JSON.stringify(reply));
+      });
+    });
+    current.addEventListener("close", () => {
+      clearInterval(keepalive);
+      if (port === current) {
+        port = undefined;
+        scheduleRetry();
       }
     });
-  });
-  current.onDisconnect.addListener(() => {
-    void chrome.runtime.lastError;
-    if (port === current) {
-      port = undefined;
-      void chrome.action.setBadgeText({ text: "!" });
-    }
-  });
-  void chrome.action.setBadgeText({ text: "Pi" });
+  } catch {
+    scheduleRetry();
+  } finally {
+    connecting = false;
+  }
 }
+
+function scheduleRetry() {
+  void chrome.action.setBadgeText({ text: "!" });
+  void chrome.alarms.create(retry, { delayInMinutes: 0.5 });
+}
+chrome.alarms.onAlarm.addListener(({ name }) => { if (name === retry) void connect(); });
 
 chrome.action.onClicked.addListener(async (tab) => {
   if (tab.incognito || tab.windowId === undefined) return;
   await chrome.storage.session.set({ windowId: tab.windowId });
   await chrome.storage.local.set({ enabled: true });
-  connect();
+  void connect();
 });
 chrome.runtime.onStartup.addListener(async () => {
-  if ((await chrome.storage.local.get("enabled")).enabled === true) connect();
+  if ((await chrome.storage.local.get("enabled")).enabled === true) void connect();
 });
 // An extension reload can occur without a browser restart.
-void chrome.storage.local.get("enabled").then(({ enabled }) => { if (enabled === true) connect(); });
+void chrome.storage.local.get("enabled").then(({ enabled }) => { if (enabled === true) void connect(); });
 chrome.tabGroups.onRemoved.addListener(async ({ id }) => {
   const entries = Object.entries(await chrome.storage.session.get(null));
   await chrome.storage.session.remove(entries.filter(([key, value]) => key.startsWith("group:") && value === id).map(([key]) => key));

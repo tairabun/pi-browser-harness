@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Pi Browser Groups",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvxxwRoZWheqoVfSiBP8AvSq3ZVaZjQGvqjScItrqzr025qcOJwIUNSrHYBwjcf62NIT0kK6ltlRBVLrc0rW4pz6aT7c8r3K2ptaFREVLfcTBLueHoxepmXqC0qGd2dfAN02KBFYJET+6z5Ndyi/j3A0RxksW/gnuLzdu17J/DZRMPj1F0uqhWZrr4CAmwbEeYP0qu6SGRbYr+J5ltOEQpf8O+57mtg9j5k3/iIv8fl1ihAvyw6GyGvAVKTyU+1pECG7QNcyxeQIbrHr6DlXcJLJakqQ36eKuQ44w5JpjIMpnr5Gj2fdakP2VX3qiMlbNe30oExkXwPDZ0Dd/iJ8P1wIDAQAB",
   "description": "Create inactive, session-owned tabs in a Brave window you select for Pi.",
-  "permissions": ["nativeMessaging", "storage", "tabGroups"],
+  "permissions": ["alarms", "storage", "tabGroups"],
   "incognito": "not_allowed",
   "background": { "service_worker": "worker.js" },
   "action": { "default_title": "Use this Brave window for Pi browser groups" }

@@ -1,6 +1,6 @@
 {
   "name": "pi-browser-harness",
-  "version": "0.19.2-brave-groups.1",
+  "version": "0.19.2-brave-groups.2",
   "description": "Browser control extension for pi — navigate, click, type, screenshot, and extract data from real Chrome via CDP",
   "keywords": [
     "pi-package",
@@ -29,7 +29,11 @@
     "src/",
     "skills/",
     "assets/",
-    "brave-groups/",
+    "brave-groups/manifest.json",
+    "brave-groups/worker.js",
+    "brave-groups/loopback-host.mjs",
+    "brave-groups/native-host.cjs",
+    "brave-groups/setup.mjs",
     "tsconfig.json",
     "LICENSE",
     "README.md",

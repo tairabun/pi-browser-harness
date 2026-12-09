@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { createConnection } from "node:net";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import WebSocket from "ws";
 
 const event = () => ({ listeners: [], addListener(fn) { this.listeners.push(fn); } });
 const store = () => {
@@ -20,46 +21,50 @@ const store = () => {
   };
 };
 
-test("native host and worker create separate background groups in the selected window", { timeout: 10_000, skip: process.platform === "win32" }, async () => {
+test("authenticated bridge and worker create separate background groups in the selected window", { timeout: 10_000, skip: process.platform === "win32" }, async () => {
   // Use a short path for macOS's 104-byte Unix socket address limit.
   const home = await mkdtemp(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "pi-grp-"));
   const dir = join(home, ".pi", "agent", "browser-groups");
   await mkdir(dir, { recursive: true });
   const socketPath = join(dir, "bridge.sock");
-  const native = spawn(process.execPath, [fileURLToPath(new URL("../../brave-groups/native-host.cjs", import.meta.url))], {
-    env: { ...process.env, HOME: home }, stdio: ["pipe", "pipe", "inherit"],
+  const origin = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const reservation = createServer();
+  await new Promise((resolve, reject) => reservation.once("error", reject).listen(0, "127.0.0.1", resolve));
+  const config = { origin, token: randomUUID(), port: reservation.address().port };
+  await new Promise((resolve) => reservation.close(resolve));
+  const files = new URL("../../brave-groups/", import.meta.url);
+  for (const name of ["loopback-host.mjs", "native-host.cjs"]) await copyFile(new URL(name, files), join(home, name));
+  await symlink(fileURLToPath(new URL("../../node_modules", import.meta.url)), join(home, "node_modules"), "dir");
+  await writeFile(join(home, "bridge-config.json"), JSON.stringify(config));
+  const native = spawn(process.execPath, [join(home, "loopback-host.mjs")], {
+    env: { ...process.env, HOME: home }, stdio: ["ignore", "ignore", "inherit"],
   });
   const stopped = new Promise((resolve, reject) => {
     native.once("exit", resolve);
     native.once("error", reject);
   });
   try {
-    const port = {
-      onDisconnect: event(), onMessage: event(),
-      postMessage(message) {
-        const body = Buffer.from(JSON.stringify(message));
-        const header = Buffer.alloc(4);
-        header.writeUInt32LE(body.length);
-        native.stdin.write(Buffer.concat([header, body]));
-      },
+    for (let attempts = 0; attempts < 100; attempts++) {
+      const ready = await fetch(`http://127.0.0.1:${config.port}/`).catch(() => null);
+      if (ready?.status === 404) break;
+      await sleep(20);
+    }
+    const denied = async (originHeader, secret) => {
+      await assert.rejects(new Promise((resolve, reject) => {
+        const socket = new WebSocket(`ws://127.0.0.1:${config.port}/pi-browser-groups`, ["pi-browser-groups", `token-${secret}`], { origin: originHeader });
+        socket.on("error", reject);
+        socket.once("open", () => { socket.close(); resolve(); });
+      }));
     };
-    let pending = Buffer.alloc(0);
-    native.stdout.on("data", (chunk) => {
-      pending = Buffer.concat([pending, chunk]);
-      while (pending.length >= 4) {
-        const size = pending.readUInt32LE();
-        if (pending.length < 4 + size) return;
-        const value = JSON.parse(pending.subarray(4, 4 + size));
-        pending = pending.subarray(4 + size);
-        for (const fn of port.onMessage.listeners) fn(value);
-      }
-    });
+    await denied(origin, "wrong-token");
+    await denied("http://localhost", config.token);
     const groups = new Map();
     const tabs = new Map([[1, { id: 1, windowId: 7, active: true, url: "https://personal.test/" }]]);
     let tabCount = 1;
     let groupCount = 0;
     const chrome = {
-      runtime: { connectNative: () => port, onStartup: event() },
+      runtime: { getURL: () => "bridge-config.json", onStartup: event() },
+      alarms: { onAlarm: event(), async create() {}, async clear() {} },
       action: { onClicked: event(), async setBadgeText() {} },
       storage: { session: store(), local: store() },
       windows: {
@@ -88,7 +93,10 @@ test("native host and worker create separate background groups in the selected w
       },
     };
     vm.runInNewContext(await readFile(new URL("../../brave-groups/worker.js", import.meta.url), "utf8"), {
-      chrome, setTimeout: (...args) => setTimeout(...args).unref(), clearTimeout,
+      chrome, fetch: async () => ({ json: async () => config }),
+      WebSocket: class extends WebSocket { constructor(url, protocols) { super(url, protocols, { origin }); } },
+      setTimeout: (...args) => setTimeout(...args).unref(), clearTimeout,
+      setInterval: (...args) => setInterval(...args).unref(), clearInterval,
     });
     await chrome.action.onClicked.listeners[0]({ windowId: 7 });
     for (let attempts = 0; !(await stat(socketPath).catch(() => undefined)) && attempts < 100; attempts++) await sleep(20);

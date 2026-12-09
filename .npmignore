@@ -7,3 +7,4 @@ dist/
 *.log
 .git/
 .github/
+/brave-groups/bridge-config.json
