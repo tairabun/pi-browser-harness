@@ -16,7 +16,7 @@ import { seedProfileWindow } from "./profile/bind";
 import type { ProfilePin } from "./profile/store";
 import type { DaemonStatus, DialogInfo, PageInfo, PageInfoResult, TabInfo } from "./cdp/types";
 import { pageExpression } from "./util/js-source";
-import { createGroupTabProvider, type GroupTabProvider } from "./cdp/tab-groups";
+import { createGroupTabProvider, groupTitle, renameTabGroup, type GroupTabProvider } from "./cdp/tab-groups";
 
 // REPL mode lets a later call declare the same const or let again, as the console does.
 export const evaluateParams = (
@@ -43,6 +43,7 @@ export type BrowserClientOptions = {
   };
   readonly profilePin?: ProfilePin | null;
   readonly tabGroup?: () => string;
+  readonly tabGroupTitle?: () => string | undefined;
   readonly groupTabProvider?: GroupTabProvider;
   // How long one close may take to show in Chrome's target list before it is sent again; tests shorten it.
   readonly closeConfirmMs?: number;
@@ -85,6 +86,7 @@ export type BrowserClient = {
   setProfileContextId(contextId: string | undefined): void;
   seedPinnedProfileWindow(): Promise<Result<string, CdpError>>;
   openGroupedTab?(): Promise<Result<string, CdpError>>;
+  nameTabGroup?(title: string, fallback?: boolean): Promise<Result<void, CdpError>>;
   mutationMutex(): Mutex;
 };
 
@@ -151,6 +153,9 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
   }, { adoptWindowTabs: opts.tabGroup === undefined });
   const groupTabProvider = opts.groupTabProvider ?? createGroupTabProvider();
   const tabGroup = opts.tabGroup;
+  let taskTitle: { group: string; title: string } | undefined;
+  const currentGroupTitle = (group: string): string | undefined =>
+    opts.tabGroupTitle?.() ?? (taskTitle?.group === group ? taskTitle.title : undefined);
   const mutationMutex = createMutex();
   let lastHealth = 0;
   let healthCheck: Promise<Result<void, CdpError>> | null = null;
@@ -460,7 +465,18 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
       }
       return seedProfileWindow(api, pin);
     },
-    ...(tabGroup ? { openGroupedTab: () => groupTabProvider(session, tabGroup()) } : {}),
+    ...(tabGroup ? {
+      openGroupedTab: () => {
+        const group = tabGroup();
+        return groupTabProvider(session, group, currentGroupTitle(group));
+      },
+      nameTabGroup: async (title: string, fallback = false) => {
+        const group = tabGroup();
+        const normalized = groupTitle(title);
+        if (normalized && (!fallback || taskTitle?.group !== group)) taskTitle = { group, title: normalized };
+        return ownership.list().length > 0 ? renameTabGroup(group, currentGroupTitle(group) ?? "Browser") : ok(undefined);
+      },
+    } : {}),
     mutationMutex: () => mutationMutex,
   };
   return api;

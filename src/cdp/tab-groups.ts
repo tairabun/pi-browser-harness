@@ -11,8 +11,10 @@ import { sleep } from "../util/sleep";
 const dir = join(homedir(), ".pi", "agent", "browser-groups");
 export const tabGroupsEnabled = (): boolean => existsSync(join(dir, "enabled"));
 
-export type GroupTabProvider = (session: CdpSession, group: string) => Promise<Result<string, CdpError>>;
-type Request = { op: "open"; group: string; token: string } | { op: "cancel"; token: string };
+export type GroupTabProvider = (session: CdpSession, group: string, title?: string) => Promise<Result<string, CdpError>>;
+type Request = { op: "open"; group: string; token: string; title?: string } | { op: "cancel"; token: string } | { op: "rename"; group: string; title: string };
+export const groupTitle = (title: string): string =>
+  Array.from(title.replace(/[\p{C}\s]+/gu, " ").trim()).slice(0, 48).join("").trim();
 const help = "Open your chosen normal Brave window and click the Pi Browser Groups toolbar icon. See README → Shared Brave window.";
 
 const send = (request: Request): Promise<void> => new Promise((resolve, reject) => {
@@ -49,11 +51,20 @@ const send = (request: Request): Promise<void> => new Promise((resolve, reject) 
 
 // The nonce is the sole link between the tab created by the extension and the CDP target.
 // Never use a window's other tabs (even those in the same named group) as a fallback.
-export const createGroupTabProvider = (request: typeof send = send): GroupTabProvider => async (session, group) => {
+export const renameTabGroup = async (group: string, title: string): Promise<Result<void, CdpError>> => {
+  try {
+    await send({ op: "rename", group, title: groupTitle(title) || "Browser" });
+    return ok(undefined);
+  } catch (e) {
+    return err(cdpError("discovery_failed", `${e instanceof Error ? e.message : String(e)} ${help}`));
+  }
+};
+
+export const createGroupTabProvider = (request: typeof send = send): GroupTabProvider => async (session, group, title) => {
   const token = randomUUID();
   let claimed = false;
   try {
-    await request({ op: "open", group, token });
+    await request({ op: "open", group, token, ...(title ? { title: groupTitle(title) } : {}) });
     const deadline = Date.now() + 2_000;
     do {
       const targets = await session.callBrowser("Target.getTargets", {}, { timeoutMs: 1_000 });

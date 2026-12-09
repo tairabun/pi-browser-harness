@@ -159,7 +159,7 @@ export const fakeCtx = (opts: FakeCtxOptions = {}): FakeCtx => {
     },
     cwd: opts.cwd ?? process.cwd(),
     isIdle: () => opts.idle ?? true,
-    sessionManager: { getBranch: () => [...(opts.branch ?? [])], getSessionId: () => opts.sessionId ?? "fake-session" },
+    sessionManager: { getBranch: () => [...(opts.branch ?? [])], getSessionId: () => opts.sessionId ?? "fake-session", getSessionName: () => undefined },
   };
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only hasUI, cwd, isIdle, ui.notify/select/confirm and sessionManager.getBranch/getSessionId are read
   const ctx = shape as unknown as ExtensionContext;

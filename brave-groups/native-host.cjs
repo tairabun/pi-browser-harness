@@ -31,15 +31,18 @@ const server = createServer((socket) => {
     const end = buffer.indexOf("\n");
     if (end === -1) return;
     try {
-      const { op, group, token } = JSON.parse(buffer.slice(0, end));
-      if (!tokenPattern.test(token) || typeof token !== "string" ||
-          !(op === "cancel" || (op === "open" && typeof group === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(group)))) {
+      const { op, group, token, title } = JSON.parse(buffer.slice(0, end));
+      const validGroup = typeof group === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(group);
+      const validToken = typeof token === "string" && tokenPattern.test(token);
+      const validTitle = typeof title === "string" && title.length <= 96 && !/\p{C}/u.test(title);
+      if (!((op === "cancel" && validToken) || (op === "rename" && validGroup && validTitle) ||
+          (op === "open" && validToken && validGroup && (title === undefined || validTitle)))) {
         socket.end('{"error":"Invalid browser group request"}\n');
         return;
       }
       id = ++serial;
       pending.set(id, { socket, op, token });
-      post({ id, op, group, token });
+      post({ id, op, group, token, title });
     } catch {
       socket.end('{"error":"Invalid browser group request"}\n');
     }

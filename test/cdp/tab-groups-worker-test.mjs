@@ -110,13 +110,17 @@ test("authenticated bridge and worker create separate background groups in the s
       socket.on("end", () => resolve(JSON.parse(reply)));
     });
     const [a, b, extra] = [randomUUID(), randomUUID(), randomUUID()];
-    const open = (group, token) => send({ op: "open", group, token });
-    const results = await Promise.all([open("session-a", a), open("session-b", b), open("session-a", extra)]);
+    const open = (group, token, title) => send({ op: "open", group, token, title });
+    const results = await Promise.all([open("session-a", a, "Compare products"), open("session-b", b, "Compare products"), open("session-a", extra)]);
     assert.deepEqual(results, [{ ok: true }, { ok: true }, { ok: true }]);
     assert.equal(groups.size, 2);
     const withToken = (token) => [...tabs.values()].find(({ url }) => url === `about:blank#pi-group-${token}`);
     assert.equal(withToken(a).groupId, withToken(extra).groupId);
     assert.notEqual(withToken(a).groupId, withToken(b).groupId);
+    assert.equal(groups.get(withToken(a).groupId).title, "Pi — Compare products");
+    assert.deepEqual(await send({ op: "rename", group: "session-a", title: "Review product specs" }), { ok: true });
+    assert.equal(groups.get(withToken(a).groupId).title, "Pi — Review product specs");
+    assert.equal(groups.get(withToken(b).groupId).title, "Pi — Compare products");
     for (const tab of [withToken(a), withToken(b), withToken(extra)]) {
       assert.equal(tab.active, false);
       assert.equal(tab.windowId, 7);

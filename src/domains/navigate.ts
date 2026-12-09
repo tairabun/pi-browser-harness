@@ -12,6 +12,7 @@ import { neverActivate } from "../util/activation";
 
 const NavigateArgs = Type.Object({
   url: Type.String({ description: "Full URL to navigate to (e.g. https://github.com)" }),
+  groupTitle: Type.Optional(Type.String({ maxLength: 96, description: "Short, non-sensitive task name for the Brave tab group (e.g. ‘Compare flight prices’). Set once per task; an explicit Pi session name takes precedence." })),
 });
 
 type NavOutcome =
@@ -25,6 +26,7 @@ export const navigateTool = defineBrowserTool({
     "Navigate to a URL. Creates a new tab on first call (when no real tabs exist). Otherwise navigates the current tab in place.",
   promptSnippet: "Navigate to a URL",
   promptGuidelines: [
+    "On the first navigation of a task, pass groupTitle with a short description of the task. Do not copy private data or full URLs into it.",
     "For extracting data from a page you already navigated to, use browser_execute_js or browser_http_get (faster for APIs).",
     "Note: Google and some sites with strict anti-bot detection may reject CDP navigation. Use browser_http_get for search results.",
   ],
@@ -32,6 +34,12 @@ export const navigateTool = defineBrowserTool({
   concurrency: "serialized",
   renderCall: (a) => new Text(`🌐 Navigate to ${a.url}`, 0, 0),
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
+    let hostname = "";
+    try {
+      const url = new URL(args.url);
+      if (url.protocol === "https:" || url.protocol === "http:") hostname = url.hostname.replace(/^www\./, "");
+    } catch { /* navigation validates its own URL */ }
+    const named = await client.nameTabGroup?.(args.groupTitle ?? hostname, args.groupTitle === undefined);
     const tabs = fromClient(await client.listTabs(false), "Target.getTargets");
     if (!tabs.success) return tabs;
     let outcome: NavOutcome;
@@ -55,8 +63,9 @@ export const navigateTool = defineBrowserTool({
       });
     }
     const prefix = outcome.kind === "new_tab_created" ? "New tab: " : "";
+    const warning = named && !named.success ? `\nTab group title not updated: ${named.error.message}` : "";
     return ok({
-      text: `${prefix}Navigated to: ${info.data.url}\nTitle: ${info.data.title}\nViewport: ${info.data.width}x${info.data.height}\nTarget: ${outcome.targetId}`,
+      text: `${prefix}Navigated to: ${info.data.url}\nTitle: ${info.data.title}\nViewport: ${info.data.width}x${info.data.height}\nTarget: ${outcome.targetId}${warning}`,
       details: { outcome, page: info.data },
     });
   },

@@ -18,7 +18,7 @@ async function selectedWindow() {
   return windows[0].id;
 }
 
-async function handle({ op, group, token }) {
+async function handle({ op, group, token, title }) {
   if (op === "cancel") {
     const entry = provisional.get(token);
     if (entry) {
@@ -28,19 +28,25 @@ async function handle({ op, group, token }) {
     }
     return;
   }
-  if (op !== "open") throw new Error("Unsupported Pi browser group request.");
   const key = `group:${group}`;
   const previous = (await chrome.storage.session.get(key))[key];
   const existing = Number.isInteger(previous) ? await chrome.tabGroups.get(previous).catch(() => undefined) : undefined;
   const groupId = existing?.id;
+  if (op === "rename") {
+    if (groupId !== undefined) await chrome.tabGroups.update(groupId, { title: `Pi — ${title || "Browser"}` });
+    return;
+  }
+  if (op !== "open") throw new Error("Unsupported Pi browser group request.");
   const windowId = existing?.windowId ?? await selectedWindow();
   const tab = await chrome.tabs.create({ windowId, active: false, url: `about:blank#pi-group-${token}` });
   if (tab.id === undefined) throw new Error("Brave did not return a new tab ID.");
   const tabId = tab.id;
   try {
     const id = await chrome.tabs.group({ tabIds: [tabId], ...(groupId === undefined ? { createProperties: { windowId } } : { groupId }) });
-    if (groupId === undefined) await chrome.tabGroups.update(id, { title: `Pi — ${group}`, color: "cyan" });
-    if (groupId === undefined) await chrome.storage.session.set({ [key]: id });
+    if (groupId === undefined) {
+      await chrome.tabGroups.update(id, { title: `Pi — ${title || "Browser"}`, color: "cyan" });
+      await chrome.storage.session.set({ [key]: id });
+    }
     const timer = setTimeout(() => provisional.delete(token), 20_000);
     provisional.set(token, { tabId, timer });
   } catch (error) {

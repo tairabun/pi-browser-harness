@@ -6,7 +6,7 @@ import { registerProfileCommand } from "./profile/command";
 import { registerBackgroundCommand } from "./background";
 import { type ProfilePin, readBackgroundMode, readPin } from "./profile/store";
 import { type BrowserState, createStatePersister, defaultState, restoreState } from "./state";
-import { tabGroupsEnabled } from "./cdp/tab-groups";
+import { groupTitle, tabGroupsEnabled } from "./cdp/tab-groups";
 import { ALL_TOOLS, type RegistryError, createToolRegistry } from "./registry";
 import { cleanupTempDirs } from "./util/truncate";
 import { restoreDownloadBehavior } from "./domains/files";
@@ -70,6 +70,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
   const loadBackgroundMode = deps.readBackgroundMode ?? readBackgroundMode;
   const sharedWindow = (deps.tabGroupsEnabled ?? tabGroupsEnabled)();
   let groupSession = "";
+  let sessionTitle: () => string | undefined = () => undefined;
 
   // Flags are only readable once pi has parsed them, which is after registration and before the
   // first session event; reading at load time always yielded undefined (#browser-namespace).
@@ -157,6 +158,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
   pi.on("session_start", async (_event, ctx) => {
     const restored = restoreLayoutState(ctx);
     groupSession = ctx.sessionManager.getSessionId();
+    sessionTitle = () => groupTitle(ctx.sessionManager.getSessionName() ?? "") || undefined;
     state = restored;
     persister.markPersisted(restored);
     setDebugClicks(asBoolean(pi.getFlag("browser-debug-clicks")) ?? false);
@@ -178,7 +180,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
         namespace: restored.namespace,
         transport,
         profilePin,
-        ...(sharedWindow ? { tabGroup: () => groupSession } : {}),
+        ...(sharedWindow ? { tabGroup: () => groupSession, tabGroupTitle: () => sessionTitle() } : {}),
         ...(Object.keys(initialOwnership).length > 0 ? { initialOwnership } : {}),
         onOwnershipChange: (snap) => {
           state = {
