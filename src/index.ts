@@ -60,6 +60,7 @@ export type ExtensionDeps = {
   readonly createClient?: (opts: BrowserClientOptions) => BrowserClient;
   readonly readPin?: () => Promise<ProfilePin | null>;
   readonly readBackgroundMode?: () => Promise<boolean>;
+  readonly tabGroupsEnabled?: () => boolean;
 };
 
 export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) => void) => (pi: ExtensionAPI): void => {
@@ -67,7 +68,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
   const createClient = deps.createClient ?? createBrowserClient;
   const loadPin = deps.readPin ?? readPin;
   const loadBackgroundMode = deps.readBackgroundMode ?? readBackgroundMode;
-  const sharedWindow = tabGroupsEnabled();
+  const sharedWindow = (deps.tabGroupsEnabled ?? tabGroupsEnabled)();
   let groupSession = "";
 
   // Flags are only readable once pi has parsed them, which is after registration and before the

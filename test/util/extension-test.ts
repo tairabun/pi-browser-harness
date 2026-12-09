@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_MAX_LINES } from "@mariozechner/pi-coding-agent";
-import browserHarnessExtension, { createExtension } from "../../src/index";
+import { createExtension } from "../../src/index";
 import type { BrowserClient, BrowserClientOptions } from "../../src/client";
 import type { ProfilePin } from "../../src/profile/store";
 import { ALL_TOOLS } from "../../src/registry";
@@ -17,14 +17,14 @@ import { fakeCtx, fakePi } from "../helpers/fake-pi";
 // tools reach pi on session_start. This file covers the extension's own wiring: flags, commands,
 // event subscriptions, lazy flag reads, idempotent registration and shutdown cleanup.
 //
-// With the default export, session_start builds a real BrowserClient over the daemon transport.
+// With the default factories, session_start builds a real BrowserClient over the daemon transport.
 // Neither connects at construction (the transport dials only on connect(), which start() alone
 // triggers), so the socket is never touched here. The namespace and client lifetime are asserted
 // through createExtension's injectable transport/client/pin factories further down.
 
 const load = () => {
   const pi = fakePi();
-  browserHarnessExtension(pi.pi);
+  createExtension({ tabGroupsEnabled: () => false })(pi.pi);
   return pi;
 };
 
@@ -182,6 +182,7 @@ const wire = async (opts: { readonly pin?: ProfilePin | null } = {}): Promise<Wi
   let pinReads = 0;
   const client: BrowserClient = { ...fake.client, setProfilePin: (pin) => { pins.push(pin); } };
   const extension = createExtension({
+    tabGroupsEnabled: () => false,
     createTransport: (namespace) => {
       transports.push(namespace);
       return createStubTransport().transport;
