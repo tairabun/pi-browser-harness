@@ -68,10 +68,13 @@ test("authenticated bridge and worker create separate background groups in the s
       action: { onClicked: event(), async setBadgeText() {} },
       storage: { session: store(), local: store() },
       windows: {
+        onFocusChanged: event(), onRemoved: event(),
         async get(id) { return { id, type: "normal" }; },
         async getAll() { throw new Error("The user already selected window 7"); },
       },
+      webNavigation: { onCreatedNavigationTarget: event() },
       tabs: {
+        onActivated: event(),
         async create(properties) {
           const tab = { ...properties, id: ++tabCount };
           tabs.set(tab.id, tab);
@@ -134,4 +137,116 @@ test("authenticated bridge and worker create separate background groups in the s
     await stopped;
     await rm(home, { recursive: true, force: true });
   }
+});
+
+// The worker's selection guard, driven through the events Chrome would fire. Window 7 holds the user's tab 1 and
+// the Pi group 50 with tabs 10 and 11; tab 20 belongs to no Pi group.
+const selectionWorld = async () => {
+  const tabs = new Map([
+    [1, { id: 1, windowId: 7, active: true, groupId: -1 }],
+    [10, { id: 10, windowId: 7, active: false, groupId: 50 }],
+    [11, { id: 11, windowId: 7, active: false, groupId: 50 }],
+    [20, { id: 20, windowId: 7, active: false, groupId: -1 }],
+  ]);
+  const focused = [];
+  const session = store();
+  await session.set({ "group:session-a": 50, windowId: 7 });
+  const select = (id) => {
+    const tab = tabs.get(id);
+    for (const other of tabs.values()) if (other.windowId === tab.windowId) other.active = other.id === id;
+  };
+  const chrome = {
+    runtime: { getURL: () => "bridge-config.json", onStartup: event() },
+    alarms: { onAlarm: event(), async create() {}, async clear() {} },
+    action: { onClicked: event(), async setBadgeText() {} },
+    storage: { session, local: store() },
+    windows: { WINDOW_ID_NONE: -1, onFocusChanged: event(), onRemoved: event(), async update(id, properties) { focused.push([id, properties.focused]); } },
+    webNavigation: { onCreatedNavigationTarget: event() },
+    tabs: {
+      onActivated: event(),
+      async get(id) { return { ...tabs.get(id) }; },
+      async update(id, properties) { if (properties.active) select(id); },
+    },
+    tabGroups: { onRemoved: event() },
+  };
+  vm.runInNewContext(await readFile(new URL("../../brave-groups/worker.js", import.meta.url), "utf8"), {
+    chrome, fetch: async () => { throw new Error("not connected in this test"); }, WebSocket, setTimeout, clearTimeout, setInterval, clearInterval,
+  });
+  const activated = (tabId, windowId = 7) => { for (const fn of chrome.tabs.onActivated.listeners) fn({ tabId, windowId }); };
+  // A page in `sourceTabId` opens tab `id`; Chrome selects it unless `active` is false.
+  const opens = async (sourceTabId, id, { active = true, windowId = 7, openerTabId } = {}) => {
+    tabs.set(id, { id, windowId, active: false, groupId: windowId === 7 ? tabs.get(sourceTabId).groupId : -1, openerTabId });
+    if (active) { select(id); activated(id, windowId); }
+    for (const fn of chrome.webNavigation.onCreatedNavigationTarget.listeners) fn({ sourceTabId, tabId: id });
+    await sleep(10);
+  };
+  const selectedIn = (windowId) => [...tabs.values()].find((tab) => tab.windowId === windowId && tab.active)?.id;
+  return { chrome, tabs, focused, select, activated, opens, selectedIn };
+};
+
+test("a tab that a Pi page opens does not take the selection from the tab the user is on", async () => {
+  const world = await selectionWorld();
+  world.activated(1);
+  await world.opens(10, 30);
+  assert.equal(world.selectedIn(7), 1, "the user's tab is selected again");
+  assert.equal(world.tabs.get(30).active, false);
+});
+
+test("the user stays on the Pi tab they were watching when another tab of the group opens one", async () => {
+  const world = await selectionWorld();
+  world.select(11);
+  world.activated(11);
+  await world.opens(10, 30);
+  assert.equal(world.selectedIn(7), 11);
+});
+
+test("a tab opened from the tab the user is looking at is followed, as a click of their own would be", async () => {
+  const world = await selectionWorld();
+  world.select(10);
+  world.activated(10);
+  await world.opens(10, 30);
+  assert.equal(world.selectedIn(7), 30);
+});
+
+test("tabs opened in the background, or by pages outside every Pi group, are left alone", async () => {
+  const world = await selectionWorld();
+  world.activated(1);
+  await world.opens(10, 30, { active: false });
+  assert.equal(world.selectedIn(7), 1);
+  await world.opens(20, 31);
+  assert.equal(world.selectedIn(7), 31, "a tab the user's own page opened keeps the selection");
+});
+
+test("a worker that has not seen a selection yet falls back to the opener Chrome recorded", async () => {
+  const world = await selectionWorld();
+  world.tabs.set(30, { id: 30, windowId: 7, active: false, groupId: 50, openerTabId: 1 });
+  world.select(30);
+  for (const fn of world.chrome.webNavigation.onCreatedNavigationTarget.listeners) fn({ sourceTabId: 10, tabId: 30 });
+  await sleep(10);
+  assert.equal(world.selectedIn(7), 1);
+});
+
+test("a popup window a Pi page opens goes behind the Brave window the user was in, and is left alone otherwise", async () => {
+  const world = await selectionWorld();
+  const focus = (windowId) => { for (const fn of world.chrome.windows.onFocusChanged.listeners) fn(windowId); };
+  focus(7);
+  world.activated(1);
+  focus(9);
+  await world.opens(10, 40, { windowId: 9 });
+  assert.deepEqual(world.focused, [[7, true]]);
+
+  // Another application was in front: there is no Brave window to give the focus back to.
+  const away = await selectionWorld();
+  for (const fn of away.chrome.windows.onFocusChanged.listeners) fn(-1);
+  for (const fn of away.chrome.windows.onFocusChanged.listeners) fn(9);
+  await away.opens(10, 40, { windowId: 9 });
+  assert.deepEqual(away.focused, []);
+
+  // The user was looking at the tab that opened the popup.
+  const watching = await selectionWorld();
+  watching.select(10);
+  for (const fn of watching.chrome.windows.onFocusChanged.listeners) fn(7);
+  for (const fn of watching.chrome.windows.onFocusChanged.listeners) fn(9);
+  await watching.opens(10, 40, { windowId: 9 });
+  assert.deepEqual(watching.focused, []);
 });

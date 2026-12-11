@@ -24,7 +24,7 @@ import { fakeCtx, fakePi } from "../helpers/fake-pi";
 
 const load = () => {
   const pi = fakePi();
-  createExtension({ tabGroupsEnabled: () => false })(pi.pi);
+  createExtension({ tabGroupsEnabled: () => false, frontApp: undefined })(pi.pi);
   return pi;
 };
 
@@ -183,6 +183,7 @@ const wire = async (opts: { readonly pin?: ProfilePin | null } = {}): Promise<Wi
   const client: BrowserClient = { ...fake.client, setProfilePin: (pin) => { pins.push(pin); } };
   const extension = createExtension({
     tabGroupsEnabled: () => false,
+    frontApp: undefined,
     createTransport: (namespace) => {
       transports.push(namespace);
       return createStubTransport().transport;

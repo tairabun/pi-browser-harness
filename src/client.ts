@@ -12,6 +12,7 @@ import type { CdpTransport } from "./cdp/types";
 import { type CdpSession, createCdpSession } from "./cdp/session";
 import { type OwnershipRegistry, createOwnershipRegistry, reconcileOwnership } from "./cdp/ownership";
 import { ensureHarnessWindow, openHarnessTab } from "./cdp/target-factory";
+import { restoreFrontApp } from "./util/front-app";
 import { seedProfileWindow } from "./profile/bind";
 import type { ProfilePin } from "./profile/store";
 import type { DaemonStatus, DialogInfo, PageInfo, PageInfoResult, TabInfo } from "./cdp/types";
@@ -150,7 +151,11 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
   const session = createCdpSession(transport, ownership, async () => {
     const window = await ensureHarnessWindow(api);
     return window.success ? ok(window.data.targetId) : window;
-  }, { adoptWindowTabs: opts.tabGroup === undefined });
+  }, {
+    adoptWindowTabs: opts.tabGroup === undefined,
+    // The tab is already open and already in front; all that is left is to hand the screen back.
+    onPageOpenedTab: () => { void restoreFrontApp(); },
+  });
   const groupTabProvider = opts.groupTabProvider ?? createGroupTabProvider();
   const tabGroup = opts.tabGroup;
   let taskTitle: { group: string; title: string } | undefined;

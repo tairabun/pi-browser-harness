@@ -333,6 +333,9 @@ The first site's hostname or `Browser` is the fallback. Labels do not affect tab
 Tabs are created inactive; new tabs join the same session group. Pi never adopts other tabs in that window. Shared mode
 always runs in [background mode](#working-in-the-background): reads, navigation, screenshots and trusted pointer input
 all work on a tab behind the one you are looking at, without selecting it or bringing Brave forward.
+When a page in a Pi tab opens a tab itself, the companion puts the tab you were on back in front
+(it uses the `webNavigation` permission to tell which tab did the opening); a tab opened from the
+tab you are looking at is followed, as a click of your own would be.
 Groups do not isolate profile data or browser-wide settings.
 
 1. From a persistent checkout with dependencies installed, run `node brave-groups/setup.mjs install`.
@@ -584,11 +587,19 @@ browser comes forward for it:
 | `browser_switch_tab` | The harness talks to that tab from then on; the tab is not shown. |
 | Reads a page: `browser_snapshot`, `browser_read_page`, `browser_execute_js`, `browser_navigate`, `browser_type`, `browser_press_key`, `browser_fill` | Stays in the background. |
 | `browser_scroll`, `browser_click`, `browser_drag_and_drop`, a screenshot | Stays in the background. Chrome drops trusted pointer input on a tab behind another and does not paint it, so the harness turns on CDP focus emulation for that tab (`Emulation.setFocusEmulationEnabled`): the page paints and takes input where it is, and neither the tab your window shows nor the frontmost application changes. The page then reports itself visible and focused for the rest of the session. Only a browser that refuses the command, or whose tab still reports hidden after it, has the tab brought forward as with the mode off. |
+| Clicks a link that opens a new tab (`target="_blank"`) | Chrome would open that tab selected and raise its window, whichever tab the click came from. The harness lets the page's own click handlers run, stops the link there and opens its URL in a background tab of its own; the click result names that tab. Links that keep their opener (`rel="opener"`), named targets, downloads and links inside iframes are left to Chrome. |
+| A page opens a tab or window itself (`window.open`, the links above) | Chrome always opens it in front and CDP cannot prevent that, so it is put back: in a shared Brave window the companion extension reselects the tab you were on, and on macOS the application that was in front before the input was sent is brought forward again. Measured: the browser is in front for 25 to 65 ms. A popup window stays open behind. |
 | Connects with a pinned profile (`/browser-setup`) | The profile's window is opened as usual, which brings the browser forward once. |
 | Opens another tab in a pinned profile | In the background when that profile's window was the last one used. Otherwise through the same route as with the mode off, which brings that window forward. The harness never uses another profile to stay in the background. |
 
-These behaviours were measured on Chrome 153 on Linux (X11); the pointer-input and screenshot row
-was measured on Brave 1.101 (Chromium 159) on macOS 26. They have not been checked on Windows.
+These behaviours were measured on Chrome 153 on Linux (X11); the pointer-input, screenshot and
+page-opened-tab rows were measured on Brave 1.101 (Chromium 159) on macOS 26. They have not been
+checked on Windows. `test/manual/background-focus-test.ts` repeats the macOS measurements against
+your own browser.
+
+Every running Pi session keeps the harness code it loaded. After updating the harness, run `/reload`
+in each session that drives the browser (it closes that session's tabs) or restart it; a session
+that has not been reloaded keeps its old behaviour.
 
 ## Troubleshooting
 
@@ -604,6 +615,7 @@ was measured on Brave 1.101 (Chromium 159) on macOS 26. They have not been check
 | Actions all hang | A JS dialog is blocking. `browser_page_info` reports it; `browser_handle_dialog` clears it. |
 | No `[eN]` ref for your target | The element wasn't exposed as interactive. Fall back to a CSS `selector`, or `browser_execute_js` with `getBoundingClientRect()`. |
 | Connected but the wrong browser responds | A stale `DevToolsActivePort` file. Quit every Chromium-family browser, reopen one, then `/browser-setup`. |
+| The browser still comes forward after updating the harness | A Pi session that was already running still has the old code: `/reload` it or restart it. After an update that changes `brave-groups/`, also reload **Pi Browser Groups** in `brave://extensions`. |
 | Agent acts as the wrong account | No profile is pinned, so tabs open in whichever profile has focus. Run `/browser-profile` and pick one. |
 | `couldn't open a window in "…" automatically` | The profile window couldn't be opened for you. Open that profile from the browser's profile menu, then retry — the harness never falls back to a different profile silently. |
 

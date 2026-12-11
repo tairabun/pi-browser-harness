@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { type PageFunction, pageFunctionSource } from "../../src/domains/page/inject";
 import { focusElement, selectOption, setChecked } from "../../src/domains/page/form.page";
 import { prepareTyping } from "../../src/domains/page/fill.page";
-import { hitInfo } from "../../src/domains/page/click.page";
+import { armNewTabLinkGuard, hitInfo, takeNewTabLink } from "../../src/domains/page/click.page";
 import { liveValue } from "../../src/domains/page/live-value.page";
 import { capturePage } from "../../src/domains/page/read-page.page";
 import { extractSerp } from "../../src/domains/page/serp.page";
@@ -18,7 +18,7 @@ import { asRecord } from "../../src/util/guards";
 import { callPage, materialise } from "./page-harness";
 
 const PAGE_DIR = join(import.meta.dirname, "..", "..", "src", "domains", "page");
-const EXPECTED_FUNCTIONS = ["prepareTyping", "readTypedValue", "hitInfo", "fillField", "focusElement", "selectOption", "setChecked", "liveValue", "capturePage", "extractSerp", "dispatchKeyEvent"];
+const EXPECTED_FUNCTIONS = ["prepareTyping", "readTypedValue", "hitInfo", "armNewTabLinkGuard", "takeNewTabLink", "fillField", "focusElement", "selectOption", "setChecked", "liveValue", "capturePage", "extractSerp", "dispatchKeyEvent"];
 
 const pageModules = (): ReadonlyArray<string> => readdirSync(PAGE_DIR).filter((f) => f.endsWith(".page.ts"));
 
@@ -387,5 +387,114 @@ describe("hitInfo", () => {
 
   test("nothing under the point is not on target", () => {
     assert.deepEqual(callPage(hitInfo, node("A"), null), { onTarget: false, hit: "nothing" });
+  });
+});
+
+describe("the new-tab link guard", () => {
+  class FakeAnchor {
+    target = "";
+    href = "https://docs.example.test/page";
+    protocol = "https:";
+    origin = "https://docs.example.test";
+    referrerPolicy = "";
+    rel: string[] = [];
+    attrs = new Set(["href"]);
+    relList = { contains: (token: string): boolean => this.rel.includes(token) };
+    hasAttribute(name: string): boolean { return this.attrs.has(name); }
+  }
+  class FakeArea extends FakeAnchor {}
+
+  type Listener = (e: Record<string, unknown>) => void;
+  // One window with the guard's listener on it; `click` fires a click whose path runs from `path[0]` up.
+  const world = (opts: { readonly baseTarget?: string; readonly location?: Record<string, string> } = {}) => {
+    const listeners: Array<{ fn: Listener; signal: AbortSignal }> = [];
+    Object.assign(globalThis, {
+      HTMLAnchorElement: FakeAnchor,
+      HTMLAreaElement: FakeArea,
+      window: {
+        addEventListener: (type: string, fn: Listener, options: { signal: AbortSignal }) => {
+          assert.equal(type, "click");
+          listeners.push({ fn, signal: options.signal });
+        },
+      },
+      document: { querySelector: () => (opts.baseTarget === undefined ? null : { getAttribute: () => opts.baseTarget }) },
+      location: { protocol: "https:", origin: "https://app.example.test", href: "https://app.example.test/console?tab=1#top", ...opts.location },
+    });
+    const guard = callPage(armNewTabLinkGuard);
+    const click = (path: ReadonlyArray<unknown>, extra: Record<string, unknown> = {}): { prevented: boolean } => {
+      const event = { isTrusted: true, defaultPrevented: false, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...extra };
+      const state = { prevented: false };
+      const e = { ...event, composedPath: () => path, preventDefault: () => { state.prevented = true; } };
+      for (const l of listeners) if (!l.signal.aborted) l.fn(e);
+      return state;
+    };
+    return { guard, click, take: () => callPage(takeNewTabLink, guard), armed: () => listeners.some((l) => !l.signal.aborted) };
+  };
+  const blank = (over: Partial<FakeAnchor> = {}): FakeAnchor => Object.assign(new FakeAnchor(), { target: "_blank" }, over);
+
+  test("a plain click on a target=_blank link is stopped and its URL kept, whatever inside the link was hit", () => {
+    const w = world();
+    const span = {};
+    assert.equal(w.click([span, blank(), {}]).prevented, true);
+    assert.deepEqual(w.take(), { url: "https://docs.example.test/page", referrer: "https://app.example.test/" });
+  });
+
+  test("the referrer is the page URL without its fragment for a same-origin link, and nothing for noreferrer", () => {
+    const same = world();
+    same.click([blank({ href: "https://app.example.test/other", origin: "https://app.example.test" })]);
+    assert.deepEqual(same.take(), { url: "https://app.example.test/other", referrer: "https://app.example.test/console?tab=1" });
+
+    const silent = world();
+    silent.click([blank({ rel: ["noopener", "noreferrer"] })]);
+    assert.deepEqual(silent.take(), { url: "https://docs.example.test/page", referrer: "" });
+
+    const policy = world();
+    policy.click([blank({ referrerPolicy: "no-referrer" })]);
+    assert.equal(asRecord(policy.take())?.["referrer"], "");
+
+    const downgrade = world();
+    downgrade.click([blank({ href: "http://plain.example.test/", protocol: "http:", origin: "http://plain.example.test" })]);
+    assert.equal(asRecord(downgrade.take())?.["referrer"], "");
+  });
+
+  test("a <base target=_blank> makes an untargeted link a new-tab link; an <area> counts as a link", () => {
+    const based = world({ baseTarget: "_BLANK" });
+    assert.equal(based.click([new FakeAnchor()]).prevented, true);
+    const area = world();
+    assert.equal(area.click([Object.assign(new FakeArea(), { target: "_blank" })]).prevented, true);
+  });
+
+  test("everything else is left exactly as the page and Chrome would have it", () => {
+    const untouched: Array<[string, ReadonlyArray<unknown>, Record<string, unknown>?]> = [
+      ["a link that stays in its tab", [new FakeAnchor()]],
+      ["a named target, which may be an existing window", [blank({ target: "reports" })]],
+      ["a click the page handled itself", [blank()], { defaultPrevented: true }],
+      ["a script-made click", [blank()], { isTrusted: false }],
+      ["a modified click", [blank()], { metaKey: true }],
+      ["a middle click", [blank()], { button: 1 }],
+      ["a link that keeps its opener", [blank({ rel: ["opener"] })]],
+      ["a download link", [blank({ attrs: new Set(["href", "download"]) })]],
+      ["a mailto link", [blank({ href: "mailto:a@example.test", protocol: "mailto:" })]],
+      ["an anchor without href", [blank({ attrs: new Set<string>() })]],
+      ["a click on no link at all", [{}, {}]],
+    ];
+    for (const [what, path, extra] of untouched) {
+      const w = world();
+      assert.equal(w.click(path, extra).prevented, false, what);
+      assert.equal(w.take(), null, what);
+    }
+  });
+
+  test("only the first click is looked at, and taking the link disarms a guard no click reached", () => {
+    const w = world();
+    w.click([{}]);
+    assert.equal(w.armed(), false);
+    assert.equal(w.click([blank()]).prevented, false);
+    assert.equal(w.take(), null);
+
+    const unused = world();
+    assert.equal(unused.armed(), true);
+    assert.equal(unused.take(), null);
+    assert.equal(unused.armed(), false);
   });
 });

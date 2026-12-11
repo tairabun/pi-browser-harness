@@ -52,6 +52,7 @@ describe("journal wiring through the extension", () => {
       createTransport: () => createStubTransport().transport,
       createClient: () => client,
       readPin: () => Promise.resolve(null),
+      frontApp: undefined,
     })(pi.pi);
     const { ctx } = fakeCtx({ sessionId: "s-123" });
 

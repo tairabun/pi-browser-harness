@@ -90,7 +90,8 @@ export const createCdpSession = (
   transport: CdpTransport,
   ownership?: OwnershipRegistry,
   createSeedTarget?: SeedTargetProvider,
-  options: { readonly adoptWindowTabs?: boolean } = {},
+  // onPageOpenedTab: a page in an owned tab opened a tab or a window itself (window.open, a link with a target).
+  options: { readonly adoptWindowTabs?: boolean; readonly onPageOpenedTab?: (targetId: string) => void } = {},
 ): CdpSession => {
   let sessionId: string | null = null;
   let targetId: string | null = null;
@@ -205,6 +206,7 @@ export const createCdpSession = (
         const info = decoded.data.targetInfo;
         if (info.type === "page" && info.targetId && info.openerId && ownership.has(info.openerId)) {
           ownership.add(info.targetId);
+          options.onPageOpenedTab?.(info.targetId);
         }
         break;
       }

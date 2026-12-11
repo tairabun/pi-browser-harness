@@ -14,6 +14,7 @@ import { daemonSocketMayExist } from "../daemon/spawn";
 import type { BrowserClient } from "../client";
 import { type Result, err, ok } from "./result";
 import { type ToolForeground, showTabIfHidden } from "./foreground";
+import { keepFrontAppNote, noteFrontApp } from "./front-app";
 
 // Details are stored by pi as JSON and handed back on replay, so a renderer only ever reads them.
 export type DeepReadonly<T> = T extends ReadonlyArray<infer U>
@@ -185,6 +186,8 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
       return err({ kind: "invalid_state", message: "Tool execution aborted before entering serialized lane" });
     }
   }
+  // Input is what makes a page open a tab of its own, so the application in front is noted before any is sent.
+  if (def.concurrency !== "parallel") await noteFrontApp();
   if (def.foreground !== undefined) {
     const shown = await showTabIfHidden(client);
     if (!shown.success) {
@@ -212,6 +215,7 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
     await finish?.({ ok: false, error: message }).catch(() => undefined);
     return err({ kind: "internal", message });
   } finally {
+    if (def.concurrency !== "parallel") keepFrontAppNote();
     release?.();
   }
 };

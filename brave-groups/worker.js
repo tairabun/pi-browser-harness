@@ -115,6 +115,39 @@ chrome.runtime.onStartup.addListener(async () => {
 });
 // An extension reload can occur without a browser restart.
 void chrome.storage.local.get("enabled").then(({ enabled }) => { if (enabled === true) void connect(); });
+// A page in a Pi tab can open a tab or a window itself (window.open, a link with a target). Chrome opens it
+// selected, so the tab the user was looking at is replaced by one the agent caused. The harness opens the links it
+// can in the background; for the rest the selection is put back here. Nothing is undone when the user was looking
+// at the tab that did the opening: then the click may have been theirs, and following it is what they expect.
+const selection = new Map();
+let focus = { current: undefined, previous: undefined };
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  selection.set(windowId, { current: tabId, previous: selection.get(windowId)?.current });
+});
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId !== focus.current) focus = { current: windowId, previous: focus.current };
+});
+chrome.windows.onRemoved.addListener((windowId) => { selection.delete(windowId); });
+
+async function keepSelection({ sourceTabId, tabId }) {
+  const [source, opened] = await Promise.all([chrome.tabs.get(sourceTabId), chrome.tabs.get(tabId)]);
+  const groups = Object.entries(await chrome.storage.session.get(null)).filter(([key]) => key.startsWith("group:")).map(([, id]) => id);
+  if (!groups.includes(source.groupId) || !opened.active) return;
+  if (opened.windowId !== source.windowId) {
+    // A popup window. It can only be put behind the window the user was in, and only when that window was Brave's.
+    const before = focus.current === opened.windowId ? focus.previous : focus.current;
+    if (source.active || before === undefined || before === chrome.windows.WINDOW_ID_NONE || before === opened.windowId) return;
+    await chrome.windows.update(before, { focused: true });
+    return;
+  }
+  const seen = selection.get(opened.windowId);
+  // Chrome records the tab that was selected as the new tab's opener, which covers a restarted worker.
+  const before = seen === undefined ? opened.openerTabId : seen.current === opened.id ? seen.previous : seen.current;
+  if (before === undefined || before === opened.id || before === sourceTabId) return;
+  await chrome.tabs.update(before, { active: true });
+}
+chrome.webNavigation.onCreatedNavigationTarget.addListener((details) => { void keepSelection(details).catch(() => {}); });
+
 chrome.tabGroups.onRemoved.addListener(async ({ id }) => {
   const entries = Object.entries(await chrome.storage.session.get(null));
   await chrome.storage.session.remove(entries.filter(([key, value]) => key.startsWith("group:") && value === id).map(([key]) => key));

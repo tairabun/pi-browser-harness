@@ -102,3 +102,40 @@ describe("CdpSession event routing across tabs", () => {
     assert.equal(session.downloadCount(), 1);
   });
 });
+
+describe("a tab a page opened itself", () => {
+  const openerSession = async () => {
+    const stub = createStubTransport({
+      "Target.setDiscoverTargets": ok({}),
+      "Target.getTargets": ok({ targetInfos: [{ targetId: "t1", type: "page", title: "One", url: "https://one.test/" }] }),
+      "Target.attachToTarget": ok({ sessionId: "s1" }),
+      "Browser.getWindowForTarget": ok({ windowId: 7 }),
+    });
+    const ownership = createOwnershipRegistry({ ownedTargetIds: ["t1"] });
+    const opened: string[] = [];
+    const session = createCdpSession(stub.transport, ownership, undefined, { onPageOpenedTab: (id) => opened.push(id) });
+    assert.equal((await session.attachFirstPage()).success, true);
+    const created = (targetInfo: Record<string, unknown>): void => {
+      stub.emit({ method: "Target.targetCreated", params: { targetInfo: { title: "", url: "about:blank", attached: false, ...targetInfo } } });
+    };
+    return { ownership, opened, created };
+  };
+
+  test("is owned and reported when its opener is an owned tab", async () => {
+    const { ownership, opened, created } = await openerSession();
+    created({ targetId: "popup", type: "page", openerId: "t1" });
+    await flush();
+    assert.equal(ownership.has("popup"), true);
+    assert.deepEqual(opened, ["popup"]);
+  });
+
+  test("is neither owned nor reported when it has no opener, a foreign opener, or is not a page", async () => {
+    const { ownership, opened, created } = await openerSession();
+    created({ targetId: "a", type: "page" });
+    created({ targetId: "b", type: "page", openerId: "someone-elses-tab" });
+    created({ targetId: "c", type: "service_worker", openerId: "t1" });
+    await flush();
+    assert.deepEqual(["a", "b", "c"].map((id) => ownership.has(id)), [false, false, false]);
+    assert.deepEqual(opened, []);
+  });
+});

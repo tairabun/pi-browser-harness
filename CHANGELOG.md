@@ -2,6 +2,17 @@
 
 All notable changes to pi-browser-harness will be documented in this file.
 
+## 0.19.2-brave-groups.5 — 2026-12-11
+
+### Fixed
+
+- **A link that opens a new tab no longer takes the screen in background mode.** Chrome opens a tab that a page asks for (`target="_blank"`, `window.open`) selected, and raises its window, whichever tab the request came from: an agent click on such a link in a tab behind yours replaced your tab and made the browser the frontmost application. `browser_click` now lets the page's own handlers run, stops a `target="_blank"` link there and opens its URL in a background tab of the session, which the click result names. Measured on Brave 1.101 on macOS 26: neither the selected tab nor the frontmost application changes.
+- **A tab or window a page opens by script is put back behind what you were doing.** `window.open` cannot be opened in the background through CDP (a Meta-click keeps the tab unselected but Chrome still raises the window). In a shared Brave window the companion extension (now 0.1.3, with the `webNavigation` permission to know which tab did the opening) reselects the tab you were on unless you were looking at the tab that opened it, and puts a popup window behind the Brave window you were in. On macOS the harness notes the frontmost application before a tool sends input and brings it forward again when the browser has come forward for such a tab. Measured: the browser is in front for 25 to 65 ms. Reload **Pi Browser Groups** in `brave://extensions` to get the new worker.
+
+### Notes
+
+- Each running Pi session keeps the harness code it loaded at its last start or `/reload`. A session started before an update behaves as before until it is reloaded or restarted; `/reload` closes that session's tabs.
+
 ## 0.19.2-brave-groups.4 — 2026-12-10
 
 ### Fixed

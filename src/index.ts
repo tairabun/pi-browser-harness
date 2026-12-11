@@ -14,6 +14,7 @@ import { createDaemonTransport } from "./daemon/transport";
 import type { CdpTransport } from "./cdp/types";
 import { setDebugClicks } from "./util/debug";
 import { neverActivate, setNeverActivate } from "./util/activation";
+import { type FrontAppProbe, setFrontAppProbe, systemFrontAppProbe } from "./util/front-app";
 import { asBoolean, asString } from "./util/guards";
 import { type BrowserTool, setCallObserver } from "./util/tool";
 import type { Result } from "./util/result";
@@ -61,6 +62,8 @@ export type ExtensionDeps = {
   readonly readPin?: () => Promise<ProfilePin | null>;
   readonly readBackgroundMode?: () => Promise<boolean>;
   readonly tabGroupsEnabled?: () => boolean;
+  // undefined leaves the frontmost application alone (every platform but macOS, and tests).
+  readonly frontApp?: FrontAppProbe | undefined;
 };
 
 export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) => void) => (pi: ExtensionAPI): void => {
@@ -164,6 +167,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
     setDebugClicks(asBoolean(pi.getFlag("browser-debug-clicks")) ?? false);
     // Re-read every session start, like the pin: another pi session may have changed it.
     setNeverActivate(sharedWindow || await loadBackgroundMode());
+    setFrontAppProbe("frontApp" in deps ? deps.frontApp : systemFrontAppProbe());
 
     // Re-read the on-disk profile pin every session start: another pi session may have changed it since this client was created.
     const profilePin = await loadPin();

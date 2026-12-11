@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { axNode, createFakeClient, handlerContext } from "./fake-client";
 import { clickTool } from "../../src/domains/click";
 import { setDebugClicks } from "../../src/util/debug";
-import { ok } from "../../src/util/result";
+import { err, ok } from "../../src/util/result";
+import { cdpError } from "../../src/cdp/errors";
+import { underNeverActivate } from "../helpers/never-activate";
 
 // An AX tree with no interactive nodes, so the post-click diff is empty and the text is just the click line.
 const EMPTY_TREE = ok({ nodes: [axNode("1", "RootWebArea", "")] });
@@ -246,5 +248,132 @@ describe("browser_click keeps clicks inside the viewport", () => {
     assert.equal(r.success, true);
     assert.match(r.data.text, /⚠ The point was covered by div\.modal-backdrop/);
     assert.equal(fake.callsTo("Input.dispatchMouseEvent").length, 3);
+  });
+});
+
+// In background mode a plain left click is watched for a link that asks for a new tab: Chrome would open that tab
+// selected and raise its window, so the harness opens it in a background tab of its own instead.
+describe("browser_click on a link that asks for a new tab, in background mode", () => {
+  const GUARD = ok({ result: { type: "object", objectId: "guard-1" } });
+  const taken = (value: unknown) => ok({ result: { type: "object", value } });
+  const LINK = { url: "https://docs.example.test/page", referrer: "https://app.example.test/" };
+  const methods = (fake: Awaited<ReturnType<typeof createFakeClient>>): string[] => fake.calls.map((c) => c.method);
+
+  test("with background mode off the page is not touched: no guard, the three mouse events as ever", async () => {
+    const fake = await createFakeClient({ canned: { "Accessibility.getFullAXTree": EMPTY_TREE } });
+    const r = await clickTool.handler({ x: 10, y: 20 }, handlerContext(fake.client));
+    assert.equal(r.success, true);
+    assert.equal(fake.callsTo("Runtime.evaluate").length, 0);
+    assert.equal(fake.callsTo("Runtime.callFunctionOn").length, 0);
+    assert.equal(fake.callsTo("Target.createTarget").length, 0);
+  });
+
+  test("the guard is armed before the mouse events and read back after them", async () => {
+    const fake = await createFakeClient({
+      canned: { "Accessibility.getFullAXTree": EMPTY_TREE, "Runtime.evaluate": GUARD, "Runtime.callFunctionOn": taken(null) },
+    });
+    const r = await underNeverActivate(() => clickTool.handler({ x: 10, y: 20 }, handlerContext(fake.client)));
+    assert.equal(r.success, true);
+    assert.equal(r.data.text, "Clicked at (10, 20)", "a click that opened nothing reads as it always did");
+    const order = methods(fake).filter((m) => m !== "DOM.getNodeForLocation" && m !== "DOM.resolveNode" && m !== "Page.getLayoutMetrics");
+    assert.deepEqual(order.slice(0, 6), [
+      "Runtime.evaluate", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Runtime.callFunctionOn", "Runtime.releaseObject",
+    ]);
+    assert.match(String(fake.callsTo("Runtime.evaluate")[0]?.params["expression"]), /^\(function armNewTabLinkGuard\(/);
+    assert.equal(fake.callsTo("Runtime.callFunctionOn")[0]?.params["objectId"], "guard-1");
+    assert.deepEqual(fake.callsTo("Runtime.releaseObject").map((c) => c.params), [{ objectId: "guard-1" }]);
+    assert.equal(fake.callsTo("Target.createTarget").length, 0);
+  });
+
+  test("a link the guard stopped is opened in a background tab the session owns, with the referrer the page would have sent", async () => {
+    const fake = await createFakeClient({
+      canned: {
+        "Accessibility.getFullAXTree": EMPTY_TREE,
+        "Runtime.evaluate": GUARD,
+        "Runtime.callFunctionOn": taken(LINK),
+        "Target.createTarget": ok({ targetId: "t2" }),
+        "Target.attachToTarget": [ok({ sessionId: "s1" }), ok({ sessionId: "s2" })],
+        "Page.navigate": ok({ frameId: "f1" }),
+      },
+    });
+    const r = await underNeverActivate(() => clickTool.handler({ x: 10, y: 20 }, handlerContext(fake.client)));
+    assert.equal(r.success, true);
+    assert.equal(
+      r.data.text,
+      "Clicked at (10, 20)\nThe link opens in a new tab, which was opened in the background: t2 (https://docs.example.test/page). Use browser_switch_tab to work in it.",
+    );
+    assert.deepEqual(fake.callsTo("Target.createTarget").map((c) => c.params), [{ url: "about:blank", openerId: "t1", background: true }]);
+    assert.equal(fake.ownership.has("t2"), true);
+    const nav = fake.callsTo("Page.navigate")[0];
+    assert.deepEqual(nav?.params, { url: LINK.url, referrer: LINK.referrer });
+    assert.equal(nav.sessionId, "s2", "the new tab is navigated, not the one that was clicked");
+    assert.deepEqual(fake.callsTo("Target.detachFromTarget").map((c) => c.params), [{ sessionId: "s2" }], "the borrowed session is released");
+    assert.equal(fake.callsTo("Target.activateTarget").length + fake.callsTo("Page.bringToFront").length, 0);
+    assert.equal(fake.client.current()?.targetId, "t1", "the agent stays on the tab it clicked in");
+  });
+
+  test("a link that sends no referrer is navigated without one", async () => {
+    const fake = await createFakeClient({
+      canned: {
+        "Accessibility.getFullAXTree": EMPTY_TREE, "Runtime.evaluate": GUARD, "Runtime.callFunctionOn": taken({ url: LINK.url, referrer: "" }),
+        "Target.createTarget": ok({ targetId: "t2" }), "Target.attachToTarget": [ok({ sessionId: "s1" }), ok({ sessionId: "s2" })], "Page.navigate": ok({ frameId: "f1" }),
+      },
+    });
+    await underNeverActivate(() => clickTool.handler({ x: 10, y: 20 }, handlerContext(fake.client)));
+    assert.deepEqual(fake.callsTo("Page.navigate")[0]?.params, { url: LINK.url });
+  });
+
+  test("a background tab that cannot be opened is reported with the link, and the click still succeeds", async () => {
+    const fake = await createFakeClient({
+      canned: {
+        "Accessibility.getFullAXTree": EMPTY_TREE, "Runtime.evaluate": GUARD, "Runtime.callFunctionOn": taken(LINK),
+        "Target.createTarget": err(cdpError("remote_error", "no window")),
+      },
+    });
+    const r = await underNeverActivate(() => clickTool.handler({ x: 10, y: 20 }, handlerContext(fake.client)));
+    assert.equal(r.success, true);
+    assert.match(r.data.text, /^Clicked at \(10, 20\)\n⚠ The link asks for a new tab \(https:\/\/docs\.example\.test\/page\), but opening it in the background failed: no window\. Open it with browser_new_tab\.$/);
+  });
+
+  test("a guard that cannot be armed or read leaves the click as it was", async () => {
+    const unarmed = await createFakeClient({
+      canned: { "Accessibility.getFullAXTree": EMPTY_TREE, "Runtime.evaluate": err(cdpError("remote_error", "no context")) },
+    });
+    const a = await underNeverActivate(() => clickTool.handler({ x: 10, y: 20 }, handlerContext(unarmed.client)));
+    assert.equal(a.success, true);
+    assert.equal(a.data.text, "Clicked at (10, 20)");
+    assert.equal(unarmed.callsTo("Runtime.callFunctionOn").length, 0);
+    assert.equal(unarmed.callsTo("Input.dispatchMouseEvent").length, 3);
+
+    // The click navigated the page away, taking the guard with it.
+    const gone = await createFakeClient({
+      canned: { "Accessibility.getFullAXTree": EMPTY_TREE, "Runtime.evaluate": GUARD, "Runtime.callFunctionOn": err(cdpError("remote_error", "Cannot find context")) },
+    });
+    const b = await underNeverActivate(() => clickTool.handler({ x: 10, y: 20 }, handlerContext(gone.client)));
+    assert.equal(b.success, true);
+    assert.equal(b.data.text, "Clicked at (10, 20)");
+    assert.equal(gone.callsTo("Target.createTarget").length, 0);
+  });
+
+  test("a right click or a double click is not watched", async () => {
+    for (const args of [{ x: 1, y: 2, button: "right" as const }, { x: 1, y: 2, count: 2 }]) {
+      const fake = await createFakeClient({ canned: { "Accessibility.getFullAXTree": EMPTY_TREE } });
+      const r = await underNeverActivate(() => clickTool.handler(args, handlerContext(fake.client)));
+      assert.equal(r.success, true);
+      assert.equal(fake.callsTo("Runtime.evaluate").length, 0);
+    }
+  });
+
+  test("a failed press still disarms the guard", async () => {
+    const fake = await createFakeClient({
+      canned: {
+        "Runtime.evaluate": GUARD, "Runtime.callFunctionOn": taken(null),
+        "Input.dispatchMouseEvent": [ok({}), { success: false, error: { kind: "remote_error", message: "no target" } }],
+      },
+    });
+    const r = await underNeverActivate(() => clickTool.handler({ x: 1, y: 2 }, handlerContext(fake.client)));
+    assert.equal(r.success, false);
+    assert.equal(fake.callsTo("Runtime.callFunctionOn").length, 1);
+    assert.equal(fake.callsTo("Runtime.releaseObject").length, 1);
   });
 });

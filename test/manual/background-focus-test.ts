@@ -1,15 +1,18 @@
 // Live check on macOS, against the browser the harness is set up for and with background mode on
 // (always the case with a shared Brave window): a screenshot, a scroll, a click and a drag on a tab
 // that sits behind another one all take effect, and none of them selects that tab or makes the
-// browser the frontmost application.
+// browser the frontmost application. Nor does a tab the page opens itself: a target=_blank link is
+// opened in the background, and after window.open, which Chrome always opens in front, the tab is
+// deselected again and the application that was in front is brought back within a moment.
 //
-// It drives the real extension through its registered tools, the way pi does, and opens two tabs of
-// its own which it closes again.
+// It drives the real extension through its registered tools, the way pi does, and opens a few tabs
+// of its own which it closes again.
 //
 //   node --conditions=import --import tsx test/manual/background-focus-test.ts
 //
-// The frontmost application can only be judged while something other than the browser is in front,
-// so leave another application focused while this runs. It waits up to BH_FOCUS_WAIT_MS (default
+// The frontmost application can only be judged while something other than the browser is in front
+// and the keyboard and pointer are left alone, so focus another application and take your hands off
+// while this runs. It waits up to BH_FOCUS_WAIT_MS (default
 // 20000) for that before sending any pointer input.
 
 import { execFileSync } from "node:child_process";
@@ -36,11 +39,21 @@ const frontApp = (): string => {
   return /"LSDisplayName"="(.*)"/.exec(out)?.[1] ?? "unknown";
 };
 
+// Seconds since the last key press or pointer movement. An application that changes while the user is at the
+// keyboard may have been changed by the user, so such a call is not held against the harness.
+const idleSeconds = (): number => {
+  const out = execFileSync("/usr/sbin/ioreg", ["-c", "IOHIDSystem"], { maxBuffer: 64 * 1024 * 1024 }).toString();
+  const ns = /"HIDIdleTime" = (\d+)/.exec(out)?.[1];
+  return ns === undefined ? 0 : Number(ns) / 1e9;
+};
+
 const PAGE = `data:text/html,${encodeURIComponent(`<title>background focus test</title>
 <body style="margin:0">
 <button id="b" style="position:fixed;left:0;top:0;width:200px;height:80px">press</button>
 <div id="src" draggable="true" style="position:fixed;left:300px;top:0;width:100px;height:80px;background:tomato"></div>
 <div id="dst" style="position:fixed;left:500px;top:0;width:200px;height:80px;background:teal"></div>
+<a id="blank" href="https://example.com/?blank" target="_blank" style="position:fixed;left:0;top:100px;width:160px;height:80px;background:gold">new tab</a>
+<button id="open" onclick="window.open('https://example.com/?opened')" style="position:fixed;left:220px;top:100px;width:160px;height:80px">window.open</button>
 <div style="height:6000px"></div>
 <script>
   window.seen = { clicks: 0, drops: 0, shown: [] };
@@ -107,16 +120,23 @@ const main = async (): Promise<void> => {
 
     const stole: string[] = [];
     let judged = 0;
+    let calls = 0;
     const quietly = async (label: string, name: string, args: Record<string, unknown>): Promise<string> => {
+      calls++;
       const before = frontApp();
+      const started = Date.now();
       const text = await run(name, args);
       await sleep(300);
       const after = frontApp();
-      if (!BROWSER.test(before)) {
+      const userActive = idleSeconds() < (Date.now() - started) / 1000 + 0.5;
+      let note = "";
+      if (BROWSER.test(before)) note = "  (browser already in front: not judged)";
+      else if (BROWSER.test(after) && userActive) note = "  (you were at the keyboard or pointer: not judged)";
+      else {
         judged++;
         if (BROWSER.test(after)) stole.push(`${label}: ${before} → ${after}`);
       }
-      console.log(`  · ${label}: frontmost ${before} → ${after}`);
+      console.log(`  · ${label}: frontmost ${before} → ${after}${note}`);
       return text;
     };
 
@@ -135,9 +155,29 @@ const main = async (): Promise<void> => {
     await quietly("drag", "browser_drag_and_drop", { startX: 350, startY: 40, endX: 600, endY: 40, dataTransfer: { "text/plain": "x" } });
     check((await page<number>("seen.drops")) === 1, "browser_drag_and_drop dropped on the target");
 
+    console.log("\nTabs the page opens itself");
+    const tabIds = async (): Promise<string[]> => [...(await run("browser_list_tabs", {})).matchAll(/\] ([0-9A-F]{32})/g)].map((m) => m[1] ?? "");
+    const testTab = client?.current()?.targetId ?? "";
+    const before = await tabIds();
+    const linked = await quietly("click on a target=_blank link", "browser_click", { x: 80, y: 140 });
+    check(/opened in the background: [0-9A-F]{32} \(https:\/\/example\.com\/\?blank\)/.test(linked), "the link was opened in a background tab, and the click result says which");
+    const afterLink = await tabIds();
+    check(afterLink.length === before.length + 1, "exactly one tab was added for it");
+
+    await quietly("click on a window.open button", "browser_click", { x: 300, y: 140 });
+    await sleep(700);
+    const popup = (await tabIds()).find((id) => !afterLink.includes(id));
+    check(popup !== undefined, "the tab window.open made is owned by the session");
+    if (popup !== undefined) {
+      // That tab was never given focus emulation, so what it reports is what its window shows.
+      await run("browser_switch_tab", { targetId: popup });
+      check((await page<string>("document.visibilityState")) === "hidden", "it does not stay the selected tab");
+      await run("browser_switch_tab", { targetId: testTab });
+    }
+
     console.log("\nFocus");
-    if (judged === 0) console.log("  ! the browser was frontmost throughout, so the frontmost application could not be judged; only tab selection was");
-    else check(stole.length === 0, `the browser never became the frontmost application (${judged} of 4 calls judged)${stole.length > 0 ? `: ${stole.join("; ")}` : ""}`);
+    if (judged === 0) console.log("  ! no call could be judged for the frontmost application (the browser was in front, or you were using the machine); only tab selection was");
+    else check(stole.length === 0, `the browser was not the frontmost application after any call (${judged} of ${calls} calls judged)${stole.length > 0 ? `: ${stole.join("; ")}` : ""}`);
 
     // Focus emulation makes the page report itself visible; with it off again the page reports what the window shows.
     if (!client) throw new Error("no client");
