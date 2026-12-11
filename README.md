@@ -330,9 +330,10 @@ On macOS, the optional **Pi Browser Groups** companion replaces dedicated window
 tab group per Pi session in an existing Brave window. Labels use `Pi — <name>`: an explicit Pi
 session name (`/name`) wins, otherwise the agent can supply a short task name on `browser_navigate`.
 The first site's hostname or `Browser` is the fallback. Labels do not affect tab ownership.
-Tabs are created inactive; new tabs join the same session group. Pi never adopts other tabs in that window. Normal CDP reads and
-navigation can run in parallel, but Brave still has only one visible tab per window, so screenshots
-and trusted pointer input can select a tab. Groups do not isolate profile data or browser-wide settings.
+Tabs are created inactive; new tabs join the same session group. Pi never adopts other tabs in that window. Shared mode
+always runs in [background mode](#working-in-the-background): reads, navigation, screenshots and trusted pointer input
+all work on a tab behind the one you are looking at, without selecting it or bringing Brave forward.
+Groups do not isolate profile data or browser-wide settings.
 
 1. From a persistent checkout with dependencies installed, run `node brave-groups/setup.mjs install`.
    It starts a per-user macOS LaunchAgent listening on `127.0.0.1`. Its authenticated WebSocket
@@ -582,12 +583,12 @@ browser comes forward for it:
 | Opens the harness window or a tab (`browser_new_tab`, `browser_open_urls`, `browser_read_page`) | Created in the background. |
 | `browser_switch_tab` | The harness talks to that tab from then on; the tab is not shown. |
 | Reads a page: `browser_snapshot`, `browser_read_page`, `browser_execute_js`, `browser_navigate`, `browser_type`, `browser_press_key`, `browser_fill` | Stays in the background. |
-| `browser_scroll`, `browser_click`, `browser_drag_and_drop`, a screenshot | Stays in the background when the tab is already the one its window shows. A tab behind another is brought forward first, because Chrome drops trusted pointer input and does not paint there. A real mouse press also makes Chrome raise its window. |
+| `browser_scroll`, `browser_click`, `browser_drag_and_drop`, a screenshot | Stays in the background. Chrome drops trusted pointer input on a tab behind another and does not paint it, so the harness turns on CDP focus emulation for that tab (`Emulation.setFocusEmulationEnabled`): the page paints and takes input where it is, and neither the tab your window shows nor the frontmost application changes. The page then reports itself visible and focused for the rest of the session. Only a browser that refuses the command, or whose tab still reports hidden after it, has the tab brought forward as with the mode off. |
 | Connects with a pinned profile (`/browser-setup`) | The profile's window is opened as usual, which brings the browser forward once. |
 | Opens another tab in a pinned profile | In the background when that profile's window was the last one used. Otherwise through the same route as with the mode off, which brings that window forward. The harness never uses another profile to stay in the background. |
 
-These behaviours were measured on Chrome 153 on Linux (X11). They have not been checked on macOS or
-Windows.
+These behaviours were measured on Chrome 153 on Linux (X11); the pointer-input and screenshot row
+was measured on Brave 1.101 (Chromium 159) on macOS 26. They have not been checked on Windows.
 
 ## Troubleshooting
 

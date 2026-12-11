@@ -105,7 +105,7 @@ const BOX_CONCURRENCY = 8;
 
 // Best-effort: a capture or write failure just drops the screenshot from the result.
 const captureJpeg = async (client: BrowserClient): Promise<string | undefined> => {
-  // A capture of a tab that was never shown does not return; in background mode it is brought forward first.
+  // A capture of a tab that was never shown does not return; in background mode it is made to paint first.
   if (!(await showTabIfHidden(client)).success) return undefined;
   const shot = await cdpCall(client, "Page.captureScreenshot", { format: "jpeg", quality: 80 });
   if (!shot.success) return undefined;

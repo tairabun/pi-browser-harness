@@ -98,11 +98,11 @@ describe("/browser-background", () => {
   });
 
   test("with no argument and a UI the user picks from a list that marks the current choice", async () => {
-    const ctx = fakeCtx({ selections: ["  On: keep the browser in the background unless a tool needs it on screen"] });
+    const ctx = fakeCtx({ selections: ["  On: keep the browser in the background while the agent works"] });
     await command().handler("", ctx.ctx);
     assert.deepEqual(ctx.prompts.map((p) => p.title), ["Background mode"]);
     assert.deepEqual(ctx.prompts[0]?.options, [
-      "  On: keep the browser in the background unless a tool needs it on screen",
+      "  On: keep the browser in the background while the agent works",
       "✓ Off: the browser comes forward when the agent uses it (default)",
     ]);
     assert.equal(neverActivate(), true);

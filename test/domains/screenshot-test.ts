@@ -11,6 +11,7 @@ import { captureBase, captureWithCrosshair, resizeIfNeeded } from "../../src/dom
 import { loadSharp } from "../../src/util/sharp-shim";
 import { cdpError } from "../../src/cdp/errors";
 import { err, ok } from "../../src/util/result";
+import { underNeverActivate } from "../helpers/never-activate";
 
 const PNG_1x1 = pngOf(1, 1);
 const SHOT = ok({ data: PNG_1x1.toString("base64") });
@@ -153,6 +154,18 @@ describe("captureBase and captureWithCrosshair", () => {
     produced.push(r.data.path);
     assert.equal(r.data.format, "jpeg");
     assert.match(r.data.path, /\.jpeg$/);
+  });
+
+  test("in background mode a hidden tab is captured where it is: focus is emulated and nothing is brought forward", async () => {
+    const answers = ["hidden", "visible"];
+    const fake = await createFakeClient({
+      canned: { "Page.captureScreenshot": SHOT },
+      evaluate: () => ok(answers.length > 1 ? answers.shift() : answers[0]),
+    });
+    const r = await underNeverActivate(() => captureBase(fake.client, {}));
+    assert.equal(r.success, true);
+    produced.push(r.data.path);
+    assert.deepEqual(fake.calls.map((c) => c.method), ["Emulation.setFocusEmulationEnabled", "Page.captureScreenshot"]);
   });
 
   test("captureWithCrosshair returns a file at the capture path even when the overlay cannot be drawn", async () => {

@@ -40,7 +40,7 @@ export const scrollTool = defineBrowserTool({
     const dx = args.deltaX ?? 0;
     const dy = args.deltaY ?? 300;
     // A hidden tab drops Input events: mouseWheel hangs and synthesizeScrollGesture returns ok without scrolling. In
-    // background mode `foreground: "rendered"` has already brought a hidden tab forward, and a visible one is left alone.
+    // background mode `foreground: "rendered"` has already made a hidden tab paint, and a visible one is left alone.
     if (!neverActivate()) {
       const front = await cdpCall(client, "Page.bringToFront", {});
       if (!front.success) return front;

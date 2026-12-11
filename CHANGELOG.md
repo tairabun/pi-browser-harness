@@ -2,6 +2,12 @@
 
 All notable changes to pi-browser-harness will be documented in this file.
 
+## 0.19.2-brave-groups.4 — 2026-12-10
+
+### Fixed
+
+- **Background mode no longer takes focus for a click, a drag, a scroll or a screenshot.** These need a tab Chrome is painting, and for a tab behind another the harness called `Page.bringToFront`, which selected that tab in its window and made the browser the frontmost application. In a shared Brave window that switched the tab you were reading to the agent's and pulled Brave over whatever else you were doing, on the first click after a tab was opened. A hidden tab is now made to paint where it is with CDP focus emulation (`Emulation.setFocusEmulationEnabled`): the capture returns and the pointer input lands, and the selected tab and the frontmost application stay as they are. `Page.bringToFront` is kept only as the fallback for a browser that refuses the command or whose tab still reports hidden after it. Measured on Brave 1.101 (Chromium 159) on macOS 26.
+
 ## 0.19.2 — 2026-11-14
 
 ### Fixed

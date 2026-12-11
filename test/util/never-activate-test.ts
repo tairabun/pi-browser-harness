@@ -11,10 +11,19 @@ import { type Result, err, ok } from "../../src/util/result";
 import { type Canned, type FakeClient, createFakeClient } from "../domains/fake-client";
 import { underNeverActivate } from "../helpers/never-activate";
 
-const tab = (visibility: Result<unknown, CdpError>, canned: Canned = {}): Promise<FakeClient> =>
-  createFakeClient({ evaluate: () => visibility, canned });
+// Each probe of document.visibilityState takes the next answer; the last one repeats.
+const tab = (visibility: Result<unknown, CdpError> | ReadonlyArray<Result<unknown, CdpError>>, canned: Canned = {}): Promise<FakeClient> => {
+  const answers = "success" in visibility ? [visibility] : [...visibility];
+  return createFakeClient({ evaluate: () => (answers.length > 1 ? answers.shift() : answers[0]) ?? ok("hidden"), canned });
+};
+
+// A hidden tab that reports visible once focus emulation is on, as Chrome's does.
+const HIDDEN_THEN_PAINTING = [ok("hidden"), ok("visible")] as const;
+const REFUSES_EMULATION: Canned = { "Emulation.setFocusEmulationEnabled": err(cdpError("remote_error", "'Emulation.setFocusEmulationEnabled' wasn't found")) };
 
 const broughtForward = (fake: FakeClient): number => fake.callsTo("Page.bringToFront").length;
+const emulatedFocus = (fake: FakeClient): ReadonlyArray<Record<string, unknown>> =>
+  fake.callsTo("Emulation.setFocusEmulationEnabled").map((c) => c.params);
 
 describe("background mode switch", () => {
   test("it is off until it is set, and no environment variable turns it on", () => {
@@ -60,20 +69,46 @@ describe("showing a hidden tab", () => {
     assert.equal(broughtForward(fake), 0);
   });
 
-  test("in background mode a hidden tab is brought forward", async () => {
-    const fake = await tab(ok("hidden"));
+  test("in background mode a hidden tab is made to paint where it is, and is not brought forward", async () => {
+    const fake = await tab(HIDDEN_THEN_PAINTING);
     assert.deepEqual(await underNeverActivate(() => showTabIfHidden(fake.client)), ok(undefined));
-    assert.equal(broughtForward(fake), 1);
+    assert.deepEqual(emulatedFocus(fake), [{ enabled: true }]);
+    assert.equal(fake.callsTo("Emulation.setFocusEmulationEnabled")[0]?.sessionId, "s1", "focus emulation goes to the tab's own session");
+    assert.equal(broughtForward(fake), 0);
+    assert.equal(fake.callsTo("Target.activateTarget").length, 0);
   });
 
   test("in background mode a visible tab is left where it is", async () => {
     const fake = await tab(ok("visible"));
     assert.deepEqual(await underNeverActivate(() => showTabIfHidden(fake.client)), ok(undefined));
+    assert.deepEqual(emulatedFocus(fake), []);
     assert.equal(broughtForward(fake), 0);
   });
 
-  test("a tab that cannot say whether it is visible is brought forward, as it would be with the mode off", async () => {
+  test("a tab that still reports hidden under focus emulation is brought forward, as it would be with the mode off", async () => {
+    const fake = await tab(ok("hidden"));
+    assert.deepEqual(await underNeverActivate(() => showTabIfHidden(fake.client)), ok(undefined));
+    assert.deepEqual(emulatedFocus(fake), [{ enabled: true }]);
+    assert.equal(broughtForward(fake), 1);
+  });
+
+  test("a browser that refuses focus emulation has the hidden tab brought forward, without asking the page again", async () => {
+    const fake = await tab(ok("hidden"), REFUSES_EMULATION);
+    assert.deepEqual(await underNeverActivate(() => showTabIfHidden(fake.client)), ok(undefined));
+    assert.equal(broughtForward(fake), 1);
+    assert.equal(fake.evaluated.length, 1);
+  });
+
+  test("a tab that cannot say whether it is visible is made to paint and not brought forward", async () => {
     const fake = await tab(err(cdpError("timeout", "dialog open")));
+    assert.deepEqual(await underNeverActivate(() => showTabIfHidden(fake.client)), ok(undefined));
+    assert.deepEqual(emulatedFocus(fake), [{ enabled: true }]);
+    assert.equal(broughtForward(fake), 0);
+    assert.equal(fake.evaluated.length, 1, "a page that could not answer is not asked a second time");
+  });
+
+  test("a tab that cannot say and a browser that refuses focus emulation: the tab is brought forward", async () => {
+    const fake = await tab(err(cdpError("timeout", "dialog open")), REFUSES_EMULATION);
     await underNeverActivate(() => showTabIfHidden(fake.client));
     assert.equal(broughtForward(fake), 1);
   });
@@ -134,9 +169,18 @@ describe("the tool gate in background mode", () => {
     });
   });
 
-  test("a tool that needs the tab on screen brings a hidden tab forward before it runs", async () => {
+  test("a tool that needs the tab painted makes a hidden tab paint before it runs, without bringing it forward", async () => {
+    for (const foreground of ["rendered", "raises"] as const) {
+      const fake = await tab(HIDDEN_THEN_PAINTING);
+      assert.deepEqual(await underNeverActivate(() => execute(fake, foreground)), DONE);
+      assert.deepEqual(emulatedFocus(fake), [{ enabled: true }], foreground);
+      assert.equal(broughtForward(fake), 0, foreground);
+    }
+  });
+
+  test("the same tool brings a hidden tab forward only when focus emulation did not make it paint", async () => {
     const fake = await tab(ok("hidden"));
-    await underNeverActivate(() => execute(fake, "rendered"));
+    assert.deepEqual(await underNeverActivate(() => execute(fake, "rendered")), DONE);
     assert.equal(broughtForward(fake), 1);
   });
 
@@ -150,6 +194,7 @@ describe("the tool gate in background mode", () => {
     const fake = await tab(ok("hidden"));
     await underNeverActivate(() => execute(fake, undefined));
     assert.equal(broughtForward(fake), 0);
+    assert.deepEqual(emulatedFocus(fake), []);
     assert.equal(fake.evaluated.length, 0, "the page is not even asked");
   });
 
@@ -157,6 +202,7 @@ describe("the tool gate in background mode", () => {
     const fake = await tab(ok("hidden"));
     assert.deepEqual(await execute(fake, "rendered"), DONE);
     assert.equal(broughtForward(fake), 0);
+    assert.deepEqual(emulatedFocus(fake), []);
     assert.equal(fake.evaluated.length, 0);
   });
 

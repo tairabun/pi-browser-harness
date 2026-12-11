@@ -436,6 +436,7 @@ export const COMMANDS = {
     Type.Object({ headers: Type.Record(Type.String(), Type.String()) }),
     Empty,
   ),
+  "Emulation.setFocusEmulationEnabled": cmd(Type.Object({ enabled: Type.Boolean() }), Empty),
   "Emulation.setDeviceMetricsOverride": cmd(
     Type.Object({
       // 0 disables the override for that dimension.

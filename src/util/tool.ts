@@ -95,8 +95,8 @@ export type BrowserToolDefinition<S extends TSchema, D extends TSchema = Untyped
   readonly renderResult?: (result: AgentToolResult<DetailsOf<D>>, expanded: boolean, theme: Theme) => Component;
   readonly concurrency: ToolConcurrency;
   readonly ensureAlive?: boolean;
-  // Set when the tool needs the tab on screen. In background mode a hidden tab is brought forward before the
-  // handler runs; otherwise it has no effect. See ./foreground.ts.
+  // Set when the tool needs the tab painted. In background mode a hidden tab is made to paint where it is
+  // before the handler runs; otherwise it has no effect. See ./foreground.ts.
   readonly foreground?: ToolForeground;
 };
 
