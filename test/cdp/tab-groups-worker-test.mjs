@@ -120,10 +120,10 @@ test("authenticated bridge and worker create separate background groups in the s
     const withToken = (token) => [...tabs.values()].find(({ url }) => url === `about:blank#pi-group-${token}`);
     assert.equal(withToken(a).groupId, withToken(extra).groupId);
     assert.notEqual(withToken(a).groupId, withToken(b).groupId);
-    assert.equal(groups.get(withToken(a).groupId).title, "Pi — Compare products");
+    assert.equal(groups.get(withToken(a).groupId).title, "Compare products");
     assert.deepEqual(await send({ op: "rename", group: "session-a", title: "Review product specs" }), { ok: true });
-    assert.equal(groups.get(withToken(a).groupId).title, "Pi — Review product specs");
-    assert.equal(groups.get(withToken(b).groupId).title, "Pi — Compare products");
+    assert.equal(groups.get(withToken(a).groupId).title, "Review product specs");
+    assert.equal(groups.get(withToken(b).groupId).title, "Compare products");
     for (const tab of [withToken(a), withToken(b), withToken(extra)]) {
       assert.equal(tab.active, false);
       assert.equal(tab.windowId, 7);

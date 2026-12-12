@@ -327,8 +327,8 @@ are closed at clean session shutdown.
 ### Shared Brave window
 
 On macOS, the optional **Pi Browser Groups** companion replaces dedicated windows with one
-tab group per Pi session in an existing Brave window. Labels use `Pi — <name>`: an explicit Pi
-session name (`/name`) wins, otherwise the agent can supply a short task name on `browser_navigate`.
+tab group per Pi session in an existing Brave window. The group title is the explicit Pi
+session name (`/name`) if set; otherwise the agent can supply a short task name on `browser_navigate`.
 The first site's hostname or `Browser` is the fallback. Labels do not affect tab ownership.
 Tabs are created inactive; new tabs join the same session group. Pi never adopts other tabs in that window. Shared mode
 always runs in [background mode](#working-in-the-background): reads, navigation, screenshots and trusted pointer input

@@ -33,7 +33,7 @@ async function handle({ op, group, token, title }) {
   const existing = Number.isInteger(previous) ? await chrome.tabGroups.get(previous).catch(() => undefined) : undefined;
   const groupId = existing?.id;
   if (op === "rename") {
-    if (groupId !== undefined) await chrome.tabGroups.update(groupId, { title: `Pi — ${title || "Browser"}` });
+    if (groupId !== undefined) await chrome.tabGroups.update(groupId, { title: title || "Browser" });
     return;
   }
   if (op !== "open") throw new Error("Unsupported Pi browser group request.");
@@ -44,7 +44,7 @@ async function handle({ op, group, token, title }) {
   try {
     const id = await chrome.tabs.group({ tabIds: [tabId], ...(groupId === undefined ? { createProperties: { windowId } } : { groupId }) });
     if (groupId === undefined) {
-      await chrome.tabGroups.update(id, { title: `Pi — ${title || "Browser"}`, color: "cyan" });
+      await chrome.tabGroups.update(id, { title: title || "Browser", color: "cyan" });
       await chrome.storage.session.set({ [key]: id });
     }
     const timer = setTimeout(() => provisional.delete(token), 20_000);
