@@ -338,6 +338,19 @@ When a page in a Pi tab opens a tab itself, the companion puts the tab you were 
 tab you are looking at is followed, as a click of your own would be.
 Groups do not isolate profile data or browser-wide settings.
 
+In shared mode every tab Pi works in is in its session's group:
+
+- Pi opens tabs only through the companion. `Target.createTarget` is refused at the CDP transport, so no tool,
+  recipe or `browser_run_script` can open a tab or a window outside the group.
+- The companion confirms that each new tab is in the session's group and window, and Pi adopts it only when Chrome
+  reports that same window for the tab. Anything else is closed and the call fails.
+- A session stays in its window. When its group empties and comes back, it returns to that window even if you have
+  picked another one since. If that window was closed, opening fails until you click the toolbar icon in the
+  window to use.
+- A tab that a page in a Pi tab opens joins that tab's group; one opened in another normal window is moved into it.
+  A popup window cannot be moved into a group, so it is closed, and the next tool result says so. A tab that cannot
+  be grouped is closed the same way.
+
 1. From a persistent checkout with dependencies installed, run `node brave-groups/setup.mjs install`.
    It starts a per-user macOS LaunchAgent listening on `127.0.0.1`. Its authenticated WebSocket
    accepts only the companion's origin and the locally generated token. No admin privileges are needed.
@@ -347,6 +360,10 @@ Groups do not isolate profile data or browser-wide settings.
 3. Run `node brave-groups/setup.mjs enable`, restart Pi, and run `/browser-setup`. Leave remote debugging
    enabled in the same local Brave instance. If the bridge is unavailable, Pi fails instead of opening
    another window or using an existing personal tab.
+
+After updating the checkout, reload **Pi Browser Groups** in `brave://extensions` too: Pi refuses tabs from a
+companion that does not report where it put them. Reloading the companion forgets which window you picked and which
+group belongs to which session; with one Brave window open it picks that window again by itself.
 
 The setup lives across restarts. After restarting Brave, the extension can reuse a sole normal window
 in the paired profile. If there are several, click the toolbar icon in the desired window again.

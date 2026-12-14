@@ -101,7 +101,7 @@ const NewTabArgs = Type.Object({
 export const newTabTool = defineBrowserTool({
   name: "browser_new_tab",
   label: "Browser New Tab",
-  description: "Open a new tab in the harness's dedicated Chrome window and switch to it. Optionally navigate to a URL.",
+  description: "Open a new tab and switch to it: in this session's Brave tab group in shared-window mode, otherwise in the harness's dedicated window. Optionally navigate to a URL.",
   promptSnippet: "Open a new tab",
   promptGuidelines: [],
   parameters: NewTabArgs,
