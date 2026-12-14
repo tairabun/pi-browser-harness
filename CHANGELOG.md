@@ -2,6 +2,19 @@
 
 All notable changes to pi-browser-harness will be documented in this file.
 
+## 0.19.2-brave-groups.6 — 2026-12-14
+
+### Fixed
+
+- **In a shared Brave window, Pi tabs open only in the session's tab group.** Shared mode relied on every tab-opening path choosing the companion; the dedicated-window paths were still present and only skipped. `Target.createTarget` is now refused at the CDP transport in shared mode, so no tool, recipe or `browser_run_script` can open a tab or a window outside the group.
+- **A new tab is checked before it is used.** The companion (now 0.1.4) confirms the tab is in the session's group and window and reports the window; Pi adopts the tab only when Chrome reports that same window for it, and closes it otherwise. A companion that does not report placement is refused with a message to reload it.
+- **A session keeps its window.** When a session's group empties and comes back, it returns to the window the session used, even if another window has been picked since. If that window was closed, opening fails until a window is picked with the toolbar icon.
+- **Tabs and windows that Pi pages open stay in the group.** A tab opened by a page in a Pi tab joins that tab's group; one in another normal window is moved into it. A popup window cannot be grouped, so it is closed, and the next tool result says so. A tab that cannot be grouped is closed the same way.
+
+### Notes
+
+- Reload **Pi Browser Groups** in `brave://extensions` after updating. Reloading the companion forgets the picked window and the session groups; with one Brave window open it picks that window again by itself.
+
 ## 0.19.2-brave-groups.5 — 2026-12-11
 
 ### Fixed

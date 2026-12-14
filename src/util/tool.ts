@@ -143,6 +143,13 @@ const detailsGuard = <D extends TSchema>(schema: D | undefined): ((v: unknown) =
   return (v: unknown): v is DetailsOf<D> => validator.Check(v);
 };
 
+// Shared-window mode: tells the agent when a page it drove opened a tab or window the extension had to close to keep
+// every tab of the session in its tab group.
+const tabGroupNote = async (client: BrowserClient): Promise<string> => {
+  const notices = await client.takeTabGroupNotices?.().catch(() => []) ?? [];
+  return notices.map((n) => `\n⚠ ${n}`).join("");
+};
+
 const notConnected = (message: string): Result<never, ToolErr> =>
   err({ kind: "not_connected", message });
 
@@ -208,7 +215,10 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
       extensionCtx,
     });
     const note = await finish?.(result.success ? { ok: true } : { ok: false, error: result.error.message }).catch(() => undefined);
-    return result.success && note !== undefined ? ok({ ...result.data, text: `${result.data.text}\n\n${note}` }) : result;
+    if (!result.success) return result;
+    const groupNote = def.concurrency !== "parallel" ? await tabGroupNote(client) : "";
+    if (groupNote === "" && note === undefined) return result;
+    return ok({ ...result.data, text: `${result.data.text}${groupNote}${note !== undefined ? `\n\n${note}` : ""}` });
   } catch (e) {
     // A throw is a bug in the handler, not a tool outcome; it still has to reach the model as an error.
     const message = e instanceof Error ? e.message : String(e);

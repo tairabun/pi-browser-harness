@@ -11,6 +11,16 @@ let serial = 0;
 let bound = false;
 let attemptedRecovery = false;
 
+// Only the fields Pi reads are passed on: where an opened tab was placed, and the notices for a session.
+function success(reply) {
+  const out = { ok: true };
+  for (const field of ["windowId", "groupId", "tabId"]) {
+    if (Number.isSafeInteger(reply[field])) out[field] = reply[field];
+  }
+  if (Array.isArray(reply.notices)) out.notices = reply.notices.filter((n) => typeof n === "string").slice(0, 5).map((n) => n.slice(0, 300));
+  return out;
+}
+
 function post(message) {
   const body = Buffer.from(JSON.stringify(message));
   const header = Buffer.alloc(4);
@@ -35,7 +45,7 @@ const server = createServer((socket) => {
       const validGroup = typeof group === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(group);
       const validToken = typeof token === "string" && tokenPattern.test(token);
       const validTitle = typeof title === "string" && title.length <= 96 && !/\p{C}/u.test(title);
-      if (!((op === "cancel" && validToken) || (op === "rename" && validGroup && validTitle) ||
+      if (!((op === "cancel" && validToken) || (op === "rename" && validGroup && validTitle) || (op === "notices" && validGroup) ||
           (op === "open" && validToken && validGroup && (title === undefined || validTitle)))) {
         socket.end('{"error":"Invalid browser group request"}\n');
         return;
@@ -78,10 +88,10 @@ process.stdin.on("data", (chunk) => {
     if (length > maxFrame) process.exit(1);
     if (input.length < 4 + length) return;
     try {
-      const { id, ok, error } = JSON.parse(input.subarray(4, 4 + length));
-      const request = pending.get(id);
-      pending.delete(id);
-      request?.socket.end(`${JSON.stringify(ok === true ? { ok: true } : { error: String(error).slice(0, 2000) })}\n`);
+      const reply = JSON.parse(input.subarray(4, 4 + length));
+      const request = pending.get(reply.id);
+      pending.delete(reply.id);
+      request?.socket.end(`${JSON.stringify(reply.ok === true ? success(reply) : { error: String(reply.error).slice(0, 2000) })}\n`);
     } catch {
       process.exit(1);
     }

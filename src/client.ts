@@ -17,7 +17,7 @@ import { seedProfileWindow } from "./profile/bind";
 import type { ProfilePin } from "./profile/store";
 import type { DaemonStatus, DialogInfo, PageInfo, PageInfoResult, TabInfo } from "./cdp/types";
 import { pageExpression } from "./util/js-source";
-import { createGroupTabProvider, groupTitle, renameTabGroup, type GroupTabProvider } from "./cdp/tab-groups";
+import { createGroupTabProvider, groupTitle, renameTabGroup, takeGroupNotices, type GroupTabProvider } from "./cdp/tab-groups";
 
 // REPL mode lets a later call declare the same const or let again, as the console does.
 export const evaluateParams = (
@@ -28,6 +28,25 @@ export const evaluateParams = (
   awaitPromise: true,
   replMode: true,
 });
+
+// Shared-window mode: every Pi tab is made by the Pi Browser Groups extension, which puts it in this session's tab
+// group and reports where. Target.createTarget would open a tab or a window outside the group, so it is refused at the
+// transport, the one path every CDP call takes, the raw handle a script gets included.
+const GROUPED_ONLY = "Shared-window mode opens tabs only through the Pi Browser Groups extension, in this Pi session's tab group; Target.createTarget is disabled.";
+export const groupedOnlyTransport = (inner: CdpTransport): CdpTransport => ({
+  connect: (url, connectOpts) => inner.connect(url, connectOpts),
+  close: () => inner.close(),
+  request: (method, params, requestOpts) => method === "Target.createTarget"
+    ? Promise.resolve(err(cdpError("discovery_failed", GROUPED_ONLY, method)))
+    : inner.request(method, params, requestOpts),
+  events: () => inner.events(),
+  state: () => inner.state(),
+  onClose: (cb) => inner.onClose(cb),
+});
+
+// Notices about tabs the extension had to close are asked for only while a page in this session has recently opened
+// one, so ordinary tool calls make no extra bridge request.
+const NOTICE_WINDOW_MS = 15_000;
 
 const CLOSE_ATTEMPTS = 2;
 const CLOSE_CONFIRM_MS = 2_500;
@@ -46,6 +65,7 @@ export type BrowserClientOptions = {
   readonly tabGroup?: () => string;
   readonly tabGroupTitle?: () => string | undefined;
   readonly groupTabProvider?: GroupTabProvider;
+  readonly groupNotices?: (group: string) => Promise<Result<ReadonlyArray<string>, CdpError>>;
   // How long one close may take to show in Chrome's target list before it is sent again; tests shorten it.
   readonly closeConfirmMs?: number;
   // How start() finds the browser and decides whether it is on this machine. Each defaults to the real one.
@@ -88,6 +108,8 @@ export type BrowserClient = {
   seedPinnedProfileWindow(): Promise<Result<string, CdpError>>;
   openGroupedTab?(): Promise<Result<string, CdpError>>;
   nameTabGroup?(title: string, fallback?: boolean): Promise<Result<void, CdpError>>;
+  // Shared-window mode: what the extension did about tabs this session's pages opened outside its group.
+  takeTabGroupNotices?(): Promise<ReadonlyArray<string>>;
   mutationMutex(): Mutex;
 };
 
@@ -126,7 +148,8 @@ const parsePageInfoPayload = (raw: string): Result<PageInfo, CdpError> => {
 };
 
 export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient => {
-  const transport = opts.transport;
+  const transport = opts.tabGroup ? groupedOnlyTransport(opts.transport) : opts.transport;
+  let lastPageOpenedTab = Number.NEGATIVE_INFINITY;
   const ownershipInit: { ownedTargetIds?: ReadonlyArray<string>; harnessWindowTargetId?: string; harnessWindowId?: number } = {};
   if (opts.initialOwnership?.ownedTargetIds !== undefined) {
     ownershipInit.ownedTargetIds = opts.initialOwnership.ownedTargetIds;
@@ -154,9 +177,13 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
   }, {
     adoptWindowTabs: opts.tabGroup === undefined,
     // The tab is already open and already in front; all that is left is to hand the screen back.
-    onPageOpenedTab: () => { void restoreFrontApp(); },
+    onPageOpenedTab: () => {
+      lastPageOpenedTab = Date.now();
+      void restoreFrontApp();
+    },
   });
   const groupTabProvider = opts.groupTabProvider ?? createGroupTabProvider();
+  const groupNotices = opts.groupNotices ?? ((group: string) => takeGroupNotices(group));
   const tabGroup = opts.tabGroup;
   let taskTitle: { group: string; title: string } | undefined;
   const currentGroupTitle = (group: string): string | undefined =>
@@ -480,6 +507,11 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
         const normalized = groupTitle(title);
         if (normalized && (!fallback || taskTitle?.group !== group)) taskTitle = { group, title: normalized };
         return ownership.list().length > 0 ? renameTabGroup(group, currentGroupTitle(group) ?? "Browser") : ok(undefined);
+      },
+      takeTabGroupNotices: async () => {
+        if (Date.now() - lastPageOpenedTab > NOTICE_WINDOW_MS) return [];
+        const taken = await groupNotices(tabGroup());
+        return taken.success ? taken.data : [];
       },
     } : {}),
     mutationMutex: () => mutationMutex,
